@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="NAPS2.Sdk" Version="1.6.1" />
+    <!-- Images: GDI+ in the Windows agent; Skia only for development on Linux (headless, tests). -->
+    <PackageVersion Include="NAPS2.Images.Gdi" Version="1.6.1" />
+    <PackageVersion Include="NAPS2.Images.Skia" Version="1.6.1" />
+    <PackageVersion Include="NAPS2.Sdk.Worker.Win32" Version="1.6.1" />
+    <!-- SkiaSharp native code for Linux (NAPS2.Images.Skia brings only Windows and macOS). Same version as SkiaSharp. -->
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
+  </ItemGroup>
+</Project>

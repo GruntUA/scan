@@ -1,0 +1,273 @@
+# Сканування — план
+
+Живий план. Оновлюється після кожного кроку: що зроблено, що далі, які рішення прийняті.
+Новий чат з Claude починає звідси.
+
+**Мета:** користувач на формі документа натискає «Зі сканера» (у полі-вкладенні, у
+«Файлах» документа, у «Мої файли») — сканер на його комп'ютері сканує, сторінки
+переглядаються, і результат (PDF або JPEG) лягає в документ так само, як завантажений
+з диска файл.
+**Принцип:** ядро про сканування не знає нічого — воно дає лише точку розширення
+`file_sources` (IDEAS 6.34). Усе про сканер — тут і в локальному агенті.
+
+Оновлено: 2026-11-29 (інсталятор Inno Setup)
+
+---
+
+## Де ми зараз
+
+- Код: `apps/scan` у bench `~/my-site`, git локальний, лише коміт CLI
+  («Initial commit (grunt create-app)»). GitHub-репозиторію ще немає — створює власник.
+- Агент — `agent/` (.NET 10): ядро, оболонка Windows і тести готові; етап 3 (діалог зі сканером)
+  готовий і перевірений наживо; інсталятор Inno Setup (`agent/installer/`) і CI написано; усе не закомічено.
+  Далі — GitHub-репо (власник) → перша збірка інсталятора в CI, перевірка на Windows з реальним
+  сканером; PR із виправленням Tailwind у ядрі — Grunt#305 (29.11), чекає CodeRabbit і злиття.
+- Каркас — **лише командами `grunt`**; чого CLI не вміє — спершу виправляється ядро
+  (IDEAS 9.6), потім застосунок.
+- `required_grunt = ">=0.26.1.dev0"` — тимчасово: точка `file_sources` у develop
+  (Grunt 35ade952), ще не випущена. Після випуску ядра — справжня версія.
+- Автор у pyproject — з `git config` («Taras»), так і лишаємо.
+
+## Точка розширення ядра (вже є)
+
+- `apps/scan/file_sources/scanner.ts` — у **корені репо застосунку**, не в Python-пакеті
+  (glob ядра `@apps/*/file_sources/*.ts`). Default export — `defineFileSource({...})`.
+- Компонент діалогу отримує `FileSourceProps` = `{imageOnly, multiple, doctype, docId}`,
+  видає `files: File[]` або `cancel`. Завантажує файли хост (та сама тека, той самий
+  документ, ті самі перевірки) — джерело їх лише створює.
+- `available(ctx)` — ховати на телефонах; `wide: true` — широкий діалог (мініатюри).
+- Джерело показується лише на сайтах, де застосунок встановлено (`apps` з whoami).
+- `label` — message id; пишемо українською прямо, як esign (переклад не потрібен).
+
+## Архітектура
+
+```
+Браузер (сайт Ґрунту)                    ПК користувача
+┌────────────────────────┐   HTTP     ┌──────────────────────────────┐
+│ file_sources/scanner.ts│──────────▶ │ Агент «Ґрунт Сканер»         │
+│ desk/ScannerDialog.vue    │ 127.0.0.1  │ (.NET 10, трей, автозапуск)  │
+│  ↳ scan.api.client_    │  :<порт>   │  NAPS2.Sdk → WIA/TWAIN/ESCL  │
+│    settings (порт,     │            │  рідне вікно драйвера         │
+│    інсталятор, мін.    │            └──────────────────────────────┘
+│    версія агента)      │
+└────────────────────────┘
+       │ File[] → хост завантажує як звичайний файл
+       ▼
+  Сервер Ґрунту (scan: ScanSettings, api.py)
+```
+
+Сервер у самому скануванні не бере участі: байти йдуть агент → браузер → звичайне
+завантаження ядра. Сервер дає лише налаштування.
+
+## Агент (`apps/scan/agent/`, Windows першим)
+
+Код агента — у цьому ж репозиторії, тека `agent/` (рішення власника 29.11): контракт
+діалог ↔ агент змінюється в одному коміті. У Python-wheel не потрапляє (`packages = ["scan"]`).
+Як збирати й запускати — `agent/README.md`.
+
+**Чому програма, а не служба:** `ScanOptions.UseNativeUI` + `DialogParent` (hwnd)
+показують рідне вікно драйвера — це можливо лише в сесії користувача. Служба Windows
+живе в сесії 0 без UI. Тож агент — програма в треї, автозапуск через `HKCU\…\Run`.
+
+**Стек:**
+- NAPS2.Sdk 1.6.1 (LGPL-2.1+; сам застосунок NAPS2 — GPL, його не беремо). .NET 10 (LTS).
+- Не публікувати single-file: LGPL вимагає, щоб DLL можна було замінити (або тримати
+  агент відкритим — рішення власника).
+- TWAIN на Windows — 32-біт: `NAPS2.Sdk.Worker.Win32` + `scanningContext.SetUpWin32Worker()`.
+  Типовий драйвер — WIA; ESCL — мережеві (інколи USB) сканери.
+
+**HTTP API** на `127.0.0.1:<порт>` (порт — з налаштувань сайту, типово фіксований):
+
+| Метод | Шлях | Доступ | Що робить |
+|-------|------|--------|-----------|
+| GET | `/status` | відкритий | версія агента, `paired` для цього Origin |
+| POST | `/pair` | відкритий | починає спарювання: агент показує код у своєму вікні |
+| POST | `/pair/confirm` | відкритий | код від користувача → токен для Origin |
+| DELETE | `/pair` | токен | забути цей Origin |
+| GET | `/devices` | токен | сканери `[{driver, id, name}]` (пошук ≤ 6 с — ESCL у мережі) |
+| GET | `/devices/caps?driver=&id=` | токен | `{sources, dpi, colors}` пристрою |
+| POST | `/scans` | токен | `{driver, device_id, source, dpi, color, native_ui}` → 202 `{id}`; зайнято → 409 |
+| GET | `/scans/{id}` | токен | `{id, state: scanning\|ready\|failed\|cancelled, pages, error}` |
+| POST | `/scans/{id}/pages` | токен | ще прохід у ту саму задачу («Ще сторінку»), тіло — необов'язкові зміни параметрів |
+| GET | `/scans/{id}/pages/{n}/thumb` | токен | мініатюра сторінки |
+| DELETE | `/scans/{id}/pages/{n}` | токен | прибрати сторінку |
+| GET | `/scans/{id}/result?format=pdf\|jpeg[&page=n]` | токен | PDF усіх сторінок або JPEG сторінки `n` (для `imageOnly`) |
+| DELETE | `/scans/{id}` | токен | скасувати / прибрати |
+
+Слова API: `source` — `auto|flatbed|feeder|duplex`, `color` — `color|gray|bw`, `driver` —
+`wia|twain|escl|sane|apple`, `dpi` 50–1200; сторінки нумеруються з 1. Помилки — `text/plain`
+українською (діалог показує текст як є). Одна задача сканує за раз; задачі сайту бачить лише
+він; до 5 задач на сайт; непотрібні зникають через 30 хв.
+
+**Безпека:**
+- Перевірка `Host` (лише `127.0.0.1:<порт>` / `localhost:<порт>`) — від DNS rebinding.
+- Перевірка `Origin`: робочі запити — лише від спарених origin.
+- Спарювання: `POST /pair` → агент показує код у своєму вікні → користувач вводить код
+  у діалозі сайту → токен для origin (у `localStorage` браузера і в конфігу агента).
+- Запити з `Authorization: Bearer` — не-simple → preflight; чужий origin відсікається
+  на preflight.
+
+**Chrome 142+ Local Network Access:** публічний сайт → `127.0.0.1` потребує дозволу
+`loopback-network`. Запит дозволу — лише з жесту користувача (кнопка в діалозі); стан —
+через `navigator.permissions.query`; при `denied` — інструкція, як увімкнути. На старі
+PNA-preflight заголовки не покладаємося.
+
+## Модель даних і сервер
+
+- **`ScanSettings`** (singleton, «Налаштування сканування»):
+  - `agent_port` (Int, типово фіксований порт агента);
+  - `installer_url` (Data) — посилання «Завантажити агент»;
+  - `min_agent_version` (Data) — старіший агент → «Оновіть агент»;
+  - `default_dpi` (Select 150/200/300), `default_color` (Select Кольоровий/Сірий/ЧБ).
+- `scan/settings.py` — значення з `DEFAULTS`, поки singleton не збережено (як idoc/esign).
+- `scan/api.py` — `@whitelist()` `client_settings()` для фронтенду (порт, інсталятор,
+  мін. версія, типові параметри) — будь-якому користувачу з сесією.
+
+## Фронтенд
+
+- `file_sources/scanner.ts` — `label: 'Зі сканера'`, `icon: ScanLine`, `wide: true`,
+  `available` — не телефон/планшет.
+- `desk/ScannerDialog.vue` — стани: «агент не знайдено» (посилання на інсталятор) →
+  «дозвіл браузера» (LNA) → «спарювання» (поле коду) → «сканування» (пристрій,
+  параметри, мініатюри, «Ще сторінку», видалити сторінку) → `files`.
+- `desk/agentClient.ts` — HTTP-клієнт агента (токен у `localStorage` за origin сайту).
+- `tsconfig.json` — як в esign (`@/` і `node_modules` ядра) для редактора й vue-tsc.
+
+## Етапи
+
+### 0. Каркас (лише CLI) — ✅ (29.11, не закомічено)
+- [x] Прогалини CLI (IDEAS 9.6, гілка `feat/app-create-flags`, не закомічено):
+  `grunt doctype scaffold --singleton --label --field`, `grunt app add frontend|api|file-source`;
+  попутно виправлено шаблон `hooks.py` (невикористаний `Any`, хибний `grunt.core.hooks`).
+- [x] Каркас scan цими командами:
+  ```bash
+  grunt doctype scaffold ScanSettings --app scan --singleton --label "Налаштування сканування" \
+    --field "agent_port:Int:Порт агента" --field "installer_url:Data:Посилання на інсталятор агента" \
+    --field "min_agent_version:Data:Мінімальна версія агента" \
+    --field "default_dpi:Select:Роздільність за замовчуванням" \
+    --field "default_color:Select:Колір за замовчуванням"
+  grunt app add api --app scan
+  grunt app add file-source scanner --app scan --label "Зі сканера" --icon scan-line --wide
+  ```
+  (`app add file-source` сам поставив `tsconfig.json` і прибрав `jsconfig.json`.)
+  ruff, pyright, vue-tsc — чисто.
+- [x] Встановлено на dev2 (29.11): таблиця, меню, singleton засіяно типовими. Сервер з `--reload` не стежить за новою текою scan — до перезапуску `grunt serve` зміни в `scan/` не підхоплюються самі.
+
+### 1. Сервер і діалог без агента — ✅ (29.11, не закомічено)
+- [x] `ScanSettings`: секції «Агент» / «Типові параметри», options Select (150/200/300;
+  Кольоровий/Сірий/Чорно-білий), default-и (порт **47380**), описи, права System Manager; пункт меню «Налаштування сканування».
+- [x] `scan/settings.py` — default-и з JSON, збережене поверх, поганий порт → типовий.
+- [x] `scan.api.client_settings` (замість прикладу `ping`).
+- [x] `available` у `scanner.ts` — не телефон/планшет.
+- [x] `desk/agentClient.ts` — `clientSettings`, `loopbackPermission`, `versionAtLeast`, клас
+  `Agent` (`status` з тайм-аутом 2 с, `startPairing`, `confirmPairing` → токен у
+  localStorage `scan.agentToken`, `unpair`).
+- [x] `desk/ScannerDialog.vue` — стани: завантаження → «Підключитися» (LNA `prompt`, запит із
+  кнопки) / «заборонено» (інструкція) → «агент не знайдено» (інсталятор) → «оновіть агент»
+  → спарювання (6 цифр, InputOTP) → «підключено» (заглушка до етапу 3, «Від’єднати»).
+- [x] pytest 3 (`tests/test_settings.py`); ruff, pyright, vue-tsc чисто; Vite на dev2 компілює.
+- [ ] vitest станів діалогу — **заблоковано ядром**: spec-файли застосунків ніде не
+  запускаються (IDEAS 9.6, 💡) — чекає рішення власника.
+
+**Контракт з агентом, який діалог уже передбачає** (агент має відповідати саме так):
+- `GET /status` (з `Authorization`, якщо токен є) → `{version, paired}`; `paired` — токен дійсний
+  для цього `Origin`. Агент має відповідати на preflight для спарених origin і для `/status`, `/pair*`.
+- `POST /pair` → `{pairing_id}`; агент показує 6-значний код.
+- `POST /pair/confirm` `{pairing_id, code}` → `{token}`; невірний код → 4xx.
+- `DELETE /pair` → 204.
+
+### 2. Агент MVP (`agent/`, Windows) — ядро й оболонка готові (29.11, не закомічено)
+- [x] Структура `agent/`: `GruntScan.Agent.Core` (`net10.0`, ASP.NET Core Kestrel), `.Windows`
+  (`net10.0-windows`, WinForms), `.Headless` (термінал, Linux), `tests/` (xUnit); `GruntScan.Agent.slnx`,
+  центральні версії пакетів (`Directory.Packages.props`), warnings = errors.
+- [x] Конфіг: `port` (47380) + спарені origin із SHA-256 токенів; запис через tmp-файл, `0600` на Unix;
+  зіпсований файл → `.broken-*`, старт з нуля.
+- [x] HTTP API з таблиці вище + перевірки Host/Origin, CORS лише для спарених (preflight), спарювання
+  (6 цифр, 2 хв, 5 спроб, одне на сайт, до 3 разом), повторне спарювання відкликає старий токен,
+  `DELETE /pair` прибирає задачі сайту. `Cache-Control: no-store`.
+- [x] NAPS2.Sdk 1.6.1; бібліотеку зображень (`ImageContext`) дає оболонка: Windows — **NAPS2.Images.Gdi**
+  (GDI+ є в системі, нативних файлів не везти), Headless і тести на Linux — Skia (лише розробка).
+  Не ImageSharp: `NAPS2.Images.ImageSharp` застарілий, ImageSharp 3.2 — комерційна ліцензія для Release.
+  Драйвери на Windows: WIA+TWAIN+ESCL. Формат A4 (крім рідного UI), JPEG 85, мініатюри, PDF.
+- [x] Тести: 55 зелених — API на TestServer, справжнє сканування через SANE `test` (runsettings
+  генерується в csproj — `dotnet test` без env), справжній Kestrel. Headless перевірено curl-ом.
+- [x] Оболонка Windows: трей (версія, порт, «Підключені сайти…», «Запускати разом з Windows», «Вийти»),
+  вікно коду спарювання (TopMost, origin, відлік, «Скасувати» → скасовує спарювання), список
+  сайтів з «Від'єднати», автозапуск `HKCU\…\Run` (вмикається при першому запуску), один екземпляр
+  (mutex), `SetUpWin32Worker()` для TWAIN, `DialogParent` — прихована форма, помилки в Event Log.
+  Збирається на Linux; `publish -r win-x64 --self-contained` кладе `NAPS2.Worker.exe`.
+- [ ] **Перевірка на Windows** з реальним сканером: WIA, TWAIN (32-біт), рідний UI (чи не ховається
+  діалог драйвера за браузером — власник у нього прихована форма), трей, автозапуск, LNA-дозвіл у Chrome.
+- [ ] Іконка агента (зараз `SystemIcons.Application`).
+- [x] Інсталятор (29.11, не закомічено) — **Inno Setup** (`agent/installer/GruntScanAgent.iss`; спершу був
+  WiX/MSI — замінено за рішенням власника): режими «для всіх» (адмін, Program Files, HKLM) і «лише для
+  мене» (без адміна, `%LOCALAPPDATA%\Programs`, HKCU) — `PrivilegesRequiredOverridesAllowed=dialog
+  commandline`, `HKA`; копія з профілю за наявності машинної запускає її й виходить
+  (`Autostart.OtherManagedExe`); 64-біт, AppId
+  `{9D04B081-…-65E1834172C7}` — не міняти; українська мова майстра; перевірка рантаймів .NET 10 (тека
+  `shared\<framework>\10.*` за InstallLocation з реєстру) у `InitializeSetup`; автозапуск `HKLM\…\Run`,
+  ярлик «Пуск»; `taskkill` (WM_CLOSE → `/F`) перед оновленням/видаленням — агент виходить на WM_CLOSE;
+  запуск після ручного встановлення (`postinstall skipifsilent runasoriginaluser`); прибирання старих DLL;
+  `THIRD-PARTY-NOTICES.txt`. CI `.github/workflows/agent.yml`: тести без SANE → publish → Inno Setup 7.1.1
+  (SHA-256 з `.issig`) → ISCC → артефакт. **Ще жодного разу не зібрано** (на Linux немає ISCC/Wine).
+- [ ] Перевірити інсталятор на Windows: обидва режими (і «для всіх» поверх «лише для мене»), без рантаймів (повідомлення, код 1), з рантаймами, автозапуск
+  для другого користувача, оновлення поверх запущеного агента (і в іншій сесії), видалення, `/VERYSILENT`. Розмір win-x64 (після переходу на Gdi):
+  framework-dependent — 27 МБ / **11 МБ** у tgz (22 МБ з них — `NAPS2.Worker.exe` для TWAIN);
+  self-contained — 163 МБ / 67 МБ (рантайм) — див. «Відкриті питання».
+- [x] CI: `.github/workflows/agent.yml` написано — запрацює, коли буде GitHub-репо.
+
+### 3. Діалог зі сканером — ✅ (29.11, не закомічено)
+- [x] `desk/ScanPanel.vue` (стан «ready» у ScannerDialog): пристрої (пошук із спінером, «Шукати ще
+  раз»), можливості пристрою (`/devices/caps`) звужують списки; джерело, DPI (стандартні 100–600 ∩
+  підтримувані), колір; «Вікно драйвера» — лише WIA/TWAIN; останній вибір — у localStorage
+  `scan.lastChoice`. Типові DPI/колір — з ScanSettings (`colorFromSetting`).
+- [x] Одна задача агента на діалог: «Сканувати» → «Ще сторінку» докладає проходи; опитування стану
+  600 мс, мініатюри підтягуються по ходу; прибрати сторінку (кошик на мініатюрі); помилка сканера —
+  текстом агента; 0 сторінок → підказка. Задача видаляється при закритті діалогу.
+- [x] Результат → `File[]`: PDF одним файлом або JPEG-и (`imageOnly` — завжди JPEG; «Зберегти як» для
+  решти); `multiple=false` + JPEG → лише перша сторінка (з підписом). Імена `scan-YYYYMMDD-HHMMSS[-n]`.
+- [x] Токен відкликано (401/403) → назад до спарювання з поясненням. Поле коду отримує фокус саме
+  (`autofocus` у вже відкритому діалозі не діє — виправлено).
+- [x] Перевірка версії агента проти `min_agent_version` — з етапу 1.
+- [x] Перевірено наживо на dev2 (Playwright + headless-агент + SANE test): поле-зображення (логотип →
+  провідник «Мої файли» → «Створити → Зі сканера» → 2 JPEG, ядро зберегло як webp) і «Файли»
+  документа (→ PDF на 2 сторінки). Тимчасового адміна й файли видалено.
+- [x] **Виправлено ядро** (`apps/grunt/frontend/src/assets/main.css`, не закомічено): `@source
+  "../../../../*/desk"` з glob Tailwind бере як шаблон файлів — збігалися самі теки, жоден файл, тож
+  класи застосунків генерувались лише ті, що є і в ядрі. Тепер `*/desk/**/*.{vue,ts}` (і
+  dashboard_widgets). PR Grunt#305 (29.11).
+- Пастка dev: Vite, запущений до появи застосунку, не бачить його `file_sources` (glob) — `touch
+  apps/grunt/frontend/src/core/fileSources.ts`; перезапуск `grunt serve` теж допомагає.
+
+### 4. Випуск
+- [ ] Ядро з `file_sources` випущено → `required_grunt` = справжня версія.
+- [ ] GitHub-репо (власник), README, `grunt release`.
+
+### Пізніше
+- OCR (Tesseract, `ukr`) — PDF з текстовим шаром.
+- Серверний eSCL (мережевий сканер без агента).
+- Автооновлення агента.
+
+## Рішення
+
+- 2026-11-29 — сканування — окремий застосунок/репо; ядро дає лише `file_sources`.
+- 2026-11-29 — агент — програма в сесії користувача (не служба): потрібен рідний UI драйвера.
+- 2026-11-29 — NAPS2.Sdk (LGPL), не застосунок NAPS2 (GPL); без single-file.
+- 2026-11-29 — каркас лише командами `grunt`; автор — з git config.
+- 2026-11-29 — агент відкритий (LGPL NAPS2.Sdk без обмежень на збірку); репо поки локальне.
+- 2026-11-29 — порт агента за замовчуванням 47380.
+- 2026-11-29 — Safari поки не підтримуємо.
+- 2026-11-29 — агент живе в `apps/scan/agent/`, не окремим репо (власник).
+- 2026-11-29 — агент лише для Windows (власник). Linux — тільки середовище розробки (Headless, тести на SANE).
+- 2026-11-29 — агент ставить IT з правами адміністратора → framework-dependent (.NET 10, ~11 МБ),
+  інсталятор на всю машину, рантайми — передумова інсталятора; автозапуск — HKLM від інсталятора.
+- 2026-11-29 — зображення NAPS2: GDI+ в агенті Windows, Skia лише для розробки на Linux; не ImageSharp.
+- 2026-11-29 — інсталятор — Inno Setup (EXE), не WiX/MSI (власнику до вподоби; WiX 6/7 — під OSMF EULA).
+  Розгортання — Intune Win32 app / скрипт; GPO «Software installation» не підтримується. Без адміна —
+  «лише для мене» в профіль (пропозиція власника), якщо рантайми .NET 10 уже стоять. Рантайми .NET 10 — передумова.
+- 2026-11-29 — API розширено: `GET /devices/caps`, `POST /scans/{id}/pages`, `page` у `result`.
+
+## Відкриті питання
+
+
+- Хто підписує інсталятор (SmartScreen).

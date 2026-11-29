@@ -1,0 +1,72 @@
+{
+  "name": "ScanSettings",
+  "label": "Налаштування сканування",
+  "module": "scan",
+  "app": "scan",
+  "description": "Локальний агент сканування на комп’ютерах користувачів: де його взяти, на якому порту шукати, типові параметри сканування.",
+  "doctype": "DocType",
+  "icon": "scan-line",
+  "is_singleton": true,
+  "track_changes": true,
+  "fields": [
+    {
+      "fieldname": "sec_agent",
+      "label": "Агент",
+      "fieldtype": "Section"
+    },
+    {
+      "fieldname": "agent_port",
+      "label": "Порт агента",
+      "fieldtype": "Int",
+      "default": "47380",
+      "description": "Агент слухає лише 127.0.0.1 на цьому порту; має збігатися з налаштуванням агента"
+    },
+    {
+      "fieldname": "installer_url",
+      "label": "Посилання на інсталятор агента",
+      "fieldtype": "Data",
+      "description": "Показується в діалозі, коли агента на комп’ютері не знайдено"
+    },
+    {
+      "fieldname": "min_agent_version",
+      "label": "Мінімальна версія агента",
+      "fieldtype": "Data",
+      "placeholder": "1.0.0",
+      "description": "Старіший агент — пропозиція оновити. Порожньо — будь-яка версія"
+    },
+    {
+      "fieldname": "sec_defaults",
+      "label": "Типові параметри",
+      "fieldtype": "Section"
+    },
+    {
+      "fieldname": "default_dpi",
+      "label": "Роздільність за замовчуванням",
+      "fieldtype": "Select",
+      "options": "150\n200\n300",
+      "default": "200",
+      "description": "Точок на дюйм; 200 — достатньо для тексту"
+    },
+    {
+      "fieldname": "default_color",
+      "label": "Колір за замовчуванням",
+      "fieldtype": "Select",
+      "options": "Кольоровий\nСірий\nЧорно-білий",
+      "default": "Сірий"
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "actions": [
+        "read",
+        "write",
+        "create",
+        "export",
+        "print",
+        "share",
+        "report"
+      ]
+    }
+  ]
+}

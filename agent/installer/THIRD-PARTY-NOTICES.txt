@@ -1,0 +1,21 @@
+Ґрунт Сканер uses the following third-party components.
+
+NAPS2.Sdk, NAPS2.Images, NAPS2.Images.Gdi, NAPS2.Internals, NAPS2.Escl,
+NAPS2.Sdk.Worker.Win32 (NAPS2.Worker.exe) — GNU Lesser General Public License 2.1 or later
+  Copyright 2009-2026 NAPS2 Contributors
+  Source: https://github.com/cyanfish/naps2
+  These libraries are separate DLLs in this folder: you may replace them with your own
+  build of the same version (LGPL-2.1, section 6).
+
+NAPS2.Wia, NTwain (NAPS2.NTwain), NAPS2.Mdns (Makaretu.Dns) — MIT
+NAPS2.PdfSharp (PdfSharpCore) — MIT
+SixLabors.Fonts 1.0 — Apache License 2.0
+ZXing.Net — Apache License 2.0
+Grpc.Core.Api — Apache License 2.0
+GrpcDotNetNamedPipes — MIT
+Google.Protobuf — BSD 3-Clause
+SharpZipLib — MIT
+SimpleBase — Apache License 2.0
+StandardSocketsHttpHandler — MIT
+
+.NET (runtime, installed separately) — MIT, https://github.com/dotnet/runtime

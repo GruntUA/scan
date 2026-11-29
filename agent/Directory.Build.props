@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- WinForms project restores on Linux too. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Version>0.1.0</Version>
+    <Product>Ґрунт Сканер</Product>
+    <Company>Ґрунт</Company>
+    <!-- NAPS2.Sdk is LGPL: its DLLs must stay replaceable, never publish single-file. -->
+    <PublishSingleFile>false</PublishSingleFile>
+    <!-- NAPS2 ships ~50 UI languages; keep Ukrainian (error messages) and English. -->
+    <SatelliteResourceLanguages>uk;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

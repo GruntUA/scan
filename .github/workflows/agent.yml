@@ -1,0 +1,64 @@
+# Scanner agent (agent/): build, tests and the installer — on Windows, where the agent runs and
+# where Inno Setup's compiler runs. SANE tests need Linux with sane-utils: run them locally.
+name: Agent
+
+on:
+  push:
+    branches: [develop, master]
+    paths: ["agent/**", ".github/workflows/agent.yml"]
+  pull_request:
+    paths: ["agent/**", ".github/workflows/agent.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  # Pinned Inno Setup; the hash is the one in the release's signed .issig.
+  INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+  INNO_SHA256: 8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Test
+        run: dotnet test --configuration Release --filter "Category!=Sane"
+
+      - name: Publish
+        run: >-
+          dotnet publish src/GruntScan.Agent.Windows --configuration Release --runtime win-x64
+          --self-contained false -p:DebugType=none --output out/win-x64
+
+      - name: Install Inno Setup
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup: hash mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$dir"
+          "ISCC=$(Join-Path $dir 'ISCC.exe')" >> $env:GITHUB_ENV
+
+      - name: Installer
+        run: |
+          $version = dotnet msbuild src/GruntScan.Agent.Windows -getProperty:Version
+          & $env:ISCC "/DAppVersion=$version" installer/GruntScanAgent.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GruntScanAgent-setup
+          path: agent/installer/Output/*.exe
+          if-no-files-found: error

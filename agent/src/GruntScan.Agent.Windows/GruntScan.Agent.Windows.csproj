@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tray shell for Windows: runs in the user's session (the driver's own dialogs need it — not a service). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>GruntScanAgent</AssemblyName>
+    <RootNamespace>GruntScan.Agent.Windows</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\GruntScan.Agent.Core\GruntScan.Agent.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- TWAIN drivers are 32-bit: NAPS2 scans through this worker process. -->
+    <PackageReference Include="NAPS2.Sdk.Worker.Win32" />
+    <!-- Images through GDI+ (part of Windows): no native libraries to ship. -->
+    <PackageReference Include="NAPS2.Images.Gdi" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>GruntScan.Agent</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAPS2.Sdk" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GruntScan.Agent.Tests" />
+  </ItemGroup>
+
+</Project>
