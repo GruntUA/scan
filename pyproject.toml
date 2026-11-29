@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "scan"
+# From git tags vX.Y.Z (grunt release).
+dynamic = ["version"]
+description = "Сканування документів зі сканера в поля й «Файли» документа через локальний агент"
+authors = [{ name = "Taras", email = "taras_shevchenko@grunt.ua" }]
+requires-python = ">=3.15"
+dependencies = []
+
+[tool.grunt]
+title = "Сканування"
+depends_on = []
+# The framework versions this app runs on (an app loads only on them).
+required_grunt = ">=0.26.1.dev0"
+
+# Installed into apps/grunt/.venv by `grunt app deps`: uv must not create
+# a .venv or uv.lock here (`uv run` in this folder would).
+[tool.uv]
+managed = false
+
+[tool.hatch.version]
+source = "vcs"
+raw-options = { fallback_version = "0.0.0" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["scan"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
