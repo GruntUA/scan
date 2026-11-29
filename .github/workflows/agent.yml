@@ -2,9 +2,11 @@
 # where Inno Setup's compiler runs. SANE tests need Linux with sane-utils: run them locally.
 name: Agent
 
+# Release: set <Version> in agent/Directory.Build.props, commit, then push the tag agent-v<Version>.
 on:
   push:
     branches: [develop, master]
+    tags: ["agent-v*"]
     paths: ["agent/**", ".github/workflows/agent.yml"]
   pull_request:
     paths: ["agent/**", ".github/workflows/agent.yml"]
@@ -52,8 +54,14 @@ jobs:
           "ISCC=$(Join-Path $dir 'ISCC.exe')" >> $env:GITHUB_ENV
 
       - name: Installer
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           $version = dotnet msbuild src/GruntScan.Agent.Windows -getProperty:Version
+          if ($env:REF_TYPE -eq 'tag' -and $env:REF_NAME -ne "agent-v$version") {
+            throw "Tag $env:REF_NAME does not match <Version>$version</Version> in agent/Directory.Build.props"
+          }
           & $env:ISCC "/DAppVersion=$version" installer/GruntScanAgent.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -62,3 +70,26 @@ jobs:
           name: GruntScanAgent-setup
           path: agent/installer/Output/*.exe
           if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: GruntScanAgent-setup
+          path: setup
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        # Not "latest": that is for the app's own releases; the agent's link goes into ScanSettings.
+        run: >-
+          gh release create "$TAG" setup/*.exe --title "Ґрунт Сканер ${TAG#agent-v}"
+          --notes "Інсталятор агента для Windows x64 (потрібні .NET Desktop і ASP.NET Core Runtime 10)."
+          --latest=false

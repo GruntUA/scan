@@ -69,6 +69,11 @@ Inno Setup 6.4+ або 7 (CI бере 7.1.1 з перевіркою SHA-256). Щ
 
 Не MSI: через GPO «Software installation» не розгорнути — лише скриптом запуску або Intune (Win32 app).
 CI: `.github/workflows/agent.yml` (`windows-latest`, артефакт `GruntScanAgent-setup`). На Linux не збирається.
+
+**Випуск агента:** `<Version>` у `Directory.Build.props` → коміт → тег `agent-v<версія>` (напр.
+`git tag agent-v0.1.0 && git push origin agent-v0.1.0`). CI перевіряє, що тег збігається з `<Version>`,
+і створює GitHub Release з `GruntScanAgent-<версія>-x64.exe` (не «latest» — той для релізів застосунку).
+Посилання на файл релізу — у «Налаштуваннях сканування» (`installer_url`), разом із `min_agent_version`.
 Ліцензія Inno Setup дозволяє будь-яке використання; комерційну ліцензію автори *просять* (не вимагають)
 лише в прибуткових організацій з доходом понад $5000.
 
