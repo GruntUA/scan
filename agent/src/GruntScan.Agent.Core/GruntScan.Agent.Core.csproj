@@ -1,15 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!-- net48 — the shipped agent (.NET Framework 4.8 is part of Windows 10/11: nothing to install);
+       net10.0 — development and tests on Linux (SANE). Same code, own HTTP server on both. -->
   <PropertyGroup>
+    <TargetFrameworks>net48;net10.0</TargetFrameworks>
     <RootNamespace>GruntScan.Agent</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="NAPS2.Sdk" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="NAPS2.Sdk" />
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <PackageReference Include="System.Text.Json" />
+    <PackageReference Include="Microsoft.Bcl.TimeProvider" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <Compile Include="..\Shared\Polyfills.cs" Link="Polyfills.cs" />
   </ItemGroup>
 
   <ItemGroup>

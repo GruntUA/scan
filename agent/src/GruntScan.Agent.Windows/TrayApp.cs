@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using GruntScan.Agent.Config;
 using GruntScan.Agent.Pairing;
 using GruntScan.Agent.Scanning;
+using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using NAPS2.Images.Gdi;
 using NAPS2.Scan;
@@ -30,15 +31,15 @@ internal sealed class TrayApp : ApplicationContext
 
         _icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = AppIcon.Tray,
             Text = AgentInfo.Name,
             Visible = true,
             ContextMenuStrip = BuildMenu(),
         };
         _icon.DoubleClick += (_, _) => ShowSites();
 
-        _server.Pairing.Started += r => _owner.BeginInvoke(() => ShowPairing(r));
-        _server.Pairing.Ended += (r, end) => _owner.BeginInvoke(() => EndPairing(r, end));
+        _server.Pairing.Started += r => _owner.BeginInvoke(new Action(() => ShowPairing(r)));
+        _server.Pairing.Ended += (r, end) => _owner.BeginInvoke(new Action(() => EndPairing(r, end)));
     }
 
     public static TrayApp? TryStart(JsonFileConfigStore store)
@@ -55,9 +56,7 @@ internal sealed class TrayApp : ApplicationContext
                     ConfigureContext = context => context.SetUpWin32Worker(),
                     DialogParent = dialogParent,
                 },
-                ConfigureLogging = logging => logging
-                    .AddEventLog(o => o.SourceName = ".NET Runtime")
-                    .SetMinimumLevel(LogLevel.Warning),
+                LoggerFactory = new SimpleLoggerFactory(LogLevel.Warning, WriteEventLog),
             }));
             tray._server.StartAsync().GetAwaiter().GetResult();
             return tray;
@@ -71,6 +70,26 @@ internal sealed class TrayApp : ApplicationContext
                 AgentInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
             tray?.Dispose();
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Warnings into the Application log under the ".NET Runtime" source: it exists on every
+    /// Windows, and a new source would need admin rights to register.
+    /// </summary>
+    private static void WriteEventLog(LogLevel level, string category, string message, Exception? error)
+    {
+        try
+        {
+            var text = $"{AgentInfo.Name} {AgentInfo.Version} — {category}\n{message}";
+            if (error is not null)
+                text += $"\n\n{error}";
+            EventLog.WriteEntry(".NET Runtime", text,
+                level >= LogLevel.Error ? EventLogEntryType.Error : EventLogEntryType.Warning, 1000);
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+        {
+            // No Event Log access: nothing else to tell.
         }
     }
 

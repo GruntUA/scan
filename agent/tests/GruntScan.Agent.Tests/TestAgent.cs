@@ -1,17 +1,15 @@
 using System.Net.Http.Json;
 using GruntScan.Agent.Config;
 using GruntScan.Agent.Pairing;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Time.Testing;
-using NAPS2.Images.Skia;
+using NAPS2.Images;
 using NAPS2.Scan;
 
 namespace GruntScan.Agent.Tests;
 
-/// <summary>The agent on an in-memory test server, addressed as http://127.0.0.1:47380.</summary>
+/// <summary>The real agent server on a free loopback port, addressed as http://127.0.0.1:&lt;port&gt;.</summary>
 public sealed class TestAgent : IAsyncDisposable
 {
-    public const int Port = AgentConfig.DefaultPort;
     public const string Site = "https://grunt.example.gov.ua";
     public const string OtherSite = "https://evil.example";
 
@@ -20,8 +18,7 @@ public sealed class TestAgent : IAsyncDisposable
         Server = server;
         Store = store;
         Time = time;
-        Client = server.App.GetTestServer().CreateClient();
-        Client.BaseAddress = new Uri($"http://127.0.0.1:{Port}");
+        Client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{server.Port}") };
         server.Pairing.Started += r =>
         {
             lock (Shown)
@@ -33,22 +30,30 @@ public sealed class TestAgent : IAsyncDisposable
     public MemoryConfigStore Store { get; }
     public FakeTimeProvider Time { get; }
     public HttpClient Client { get; }
+    public int Port => Server.Port;
 
     /// <summary>Codes the agent "showed in its window".</summary>
     public List<PairingRequest> Shown { get; } = [];
 
+    /// <summary>GDI+ on .NET Framework (Windows), Skia elsewhere — as the shells do.</summary>
+    public static ImageContext Images() =>
+#if NETFRAMEWORK
+        new NAPS2.Images.Gdi.GdiImageContext();
+#else
+        new NAPS2.Images.Skia.SkiaImageContext();
+#endif
+
     public static async Task<TestAgent> Start(params Driver[] drivers)
     {
         var store = new MemoryConfigStore();
-        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-11-29T10:00:00Z"));
-        var server = AgentServer.Create(
-            new AgentServerOptions
-            {
-                ConfigStore = store,
-                Time = time,
-                Scanner = new() { ImageContext = new SkiaImageContext(), Drivers = drivers.Length > 0 ? drivers : [Driver.Sane] },
-            },
-            builder => builder.WebHost.UseTestServer());
+        var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-11-29T10:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
+        var server = AgentServer.Create(new AgentServerOptions
+        {
+            ConfigStore = store,
+            Time = time,
+            Port = 0,
+            Scanner = new() { ImageContext = Images(), Drivers = drivers.Length > 0 ? drivers : [Driver.Sane] },
+        });
         await server.StartAsync();
         return new TestAgent(server, store, time);
     }
@@ -87,7 +92,6 @@ public sealed class TestAgent : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
-        await Server.StopAsync();
         await Server.DisposeAsync();
     }
 }

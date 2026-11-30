@@ -12,7 +12,7 @@ internal static class Autostart
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "GruntScanAgent";
 
-    private static string Command => $"\"{Environment.ProcessPath}\"";
+    private static string Command => $"\"{Application.ExecutablePath}\"";
 
     /// <summary>Set by the installer for all users; the tray cannot change it.</summary>
     public static bool IsManaged
@@ -34,7 +34,7 @@ internal static class Autostart
                 return null;
             var exe = command.Trim().Trim('"');
             return File.Exists(exe)
-                && !string.Equals(Path.GetFullPath(exe), Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(Path.GetFullPath(exe), Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)
                 ? exe
                 : null;
         }

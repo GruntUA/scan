@@ -1,5 +1,5 @@
+using System.Globalization;
 using GruntScan.Agent.Config;
-using Microsoft.AspNetCore.Http;
 
 namespace GruntScan.Agent.Http;
 
@@ -13,106 +13,81 @@ namespace GruntScan.Agent.Http;
 ///   preflight (a <c>Bearer</c> request is never "simple"), so their scripts read nothing.</item>
 /// </list>
 /// </summary>
-public sealed class LoopbackGuard(RequestDelegate next, OriginRegistry registry, AgentEndpointsOptions options)
+public sealed class LoopbackGuard(OriginRegistry registry, Func<int> port)
 {
-    public const string OriginItem = "grunt.origin";
-
     private static readonly string[] OpenRoutes = ["GET /status", "POST /pair", "POST /pair/confirm"];
 
-    public async Task InvokeAsync(HttpContext ctx)
+    /// <summary>
+    /// <c>null</c> — go on to the endpoint; otherwise the answer (a denial or the preflight's).
+    /// Sets <see cref="AgentRequest.Origin"/> and <see cref="AgentRequest.AllowedOrigin"/>.
+    /// </summary>
+    public AgentResponse? Check(AgentRequest request)
     {
-        var request = ctx.Request;
-        var response = ctx.Response;
-        response.Headers.CacheControl = "no-store";
-
-        if (!HostAllowed(request.Host))
-        {
-            await Deny(ctx, StatusCodes.Status403Forbidden, "Недозволений Host");
-            return;
-        }
+        if (!HostAllowed(request.Header("Host")))
+            return Deny(StatusCodes.Status403Forbidden, "Недозволений Host");
 
         string? origin = null;
-        var rawOrigin = request.Headers.Origin.ToString();
+        var rawOrigin = request.Header("Origin");
         if (rawOrigin.Length > 0)
         {
             origin = Origins.Normalize(rawOrigin);
             if (origin is null)
-            {
-                await Deny(ctx, StatusCodes.Status403Forbidden, "Недозволений Origin");
-                return;
-            }
+                return Deny(StatusCodes.Status403Forbidden, "Недозволений Origin");
         }
-        ctx.Items[OriginItem] = origin;
+        request.Origin = origin;
 
-        var requestedMethod = request.Headers.AccessControlRequestMethod.ToString();
-        var preflight = HttpMethods.IsOptions(request.Method) && requestedMethod.Length > 0;
+        var requestedMethod = request.Header("Access-Control-Request-Method");
+        var preflight = request.Method == "OPTIONS" && requestedMethod.Length > 0;
         var method = preflight ? requestedMethod.ToUpperInvariant() : request.Method;
-        var open = OpenRoutes.Contains($"{method} {request.Path.Value?.TrimEnd('/')}");
+        var path = request.Path.Length > 1 ? request.Path.TrimEnd('/') : request.Path;
+        var open = OpenRoutes.Contains($"{method} {path}");
 
         if (preflight)
         {
             if (origin is null || !(open || registry.IsPaired(origin)))
-            {
-                await Deny(ctx, StatusCodes.Status403Forbidden, "Сайт не спарено з агентом");
-                return;
-            }
-            AllowOrigin(response, origin);
-            response.Headers.AccessControlAllowMethods = "GET, POST, DELETE";
-            response.Headers.AccessControlAllowHeaders = "Authorization, Content-Type";
-            response.Headers.AccessControlMaxAge = "600";
+                return Deny(StatusCodes.Status403Forbidden, "Сайт не спарено з агентом");
+            request.AllowedOrigin = origin;
+            var response = AgentResponse.Empty(StatusCodes.Status204NoContent);
+            response.Headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE";
+            response.Headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
+            response.Headers["Access-Control-Max-Age"] = "600";
             // Chrome's old Private Network Access preflight; harmless where unused (LNA is a permission now).
             if (request.Headers.ContainsKey("Access-Control-Request-Private-Network"))
                 response.Headers["Access-Control-Allow-Private-Network"] = "true";
-            response.StatusCode = StatusCodes.Status204NoContent;
-            return;
+            return response;
         }
 
         if (open)
         {
-            if (origin is not null)
-                AllowOrigin(response, origin);
-            await next(ctx);
-            return;
+            request.AllowedOrigin = origin;
+            return null;
         }
 
         if (origin is null || !registry.IsPaired(origin))
-        {
-            await Deny(ctx, StatusCodes.Status403Forbidden, "Сайт не спарено з агентом");
-            return;
-        }
-        AllowOrigin(response, origin);
+            return Deny(StatusCodes.Status403Forbidden, "Сайт не спарено з агентом");
+        request.AllowedOrigin = origin;
         if (!registry.IsValid(origin, BearerToken(request)))
-        {
-            await Deny(ctx, StatusCodes.Status401Unauthorized, "Недійсний токен — спаруйте сайт з агентом ще раз");
-            return;
-        }
-        await next(ctx);
+            return Deny(StatusCodes.Status401Unauthorized, "Недійсний токен — спаруйте сайт з агентом ще раз");
+        return null;
     }
 
-    public static string? BearerToken(HttpRequest request)
+    public static string? BearerToken(AgentRequest request)
     {
-        var header = request.Headers.Authorization.ToString();
+        var header = request.Header("Authorization");
         const string prefix = "Bearer ";
-        return header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? header[prefix.Length..].Trim() : null;
+        return header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? header.Substring(prefix.Length).Trim() : null;
     }
 
-    private bool HostAllowed(HostString host)
+    private bool HostAllowed(string host)
     {
-        if (!host.HasValue || host.Port != options.Port)
+        // host:port, [v6]:port
+        var colon = host.LastIndexOf(':');
+        if (colon <= 0 || host.EndsWith("]", StringComparison.Ordinal))
             return false;
-        return host.Host is "127.0.0.1" or "localhost" or "[::1]";
+        if (!int.TryParse(host.Substring(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var p) || p != port())
+            return false;
+        return host.Substring(0, colon).ToLowerInvariant() is "127.0.0.1" or "localhost" or "[::1]";
     }
 
-    private static void AllowOrigin(HttpResponse response, string origin)
-    {
-        response.Headers.AccessControlAllowOrigin = origin;
-        response.Headers.Vary = "Origin";
-    }
-
-    private static Task Deny(HttpContext ctx, int status, string message)
-    {
-        ctx.Response.StatusCode = status;
-        ctx.Response.ContentType = "text/plain; charset=utf-8";
-        return ctx.Response.WriteAsync(message);
-    }
+    private static AgentResponse Deny(int status, string message) => AgentResponse.Text(status, message);
 }

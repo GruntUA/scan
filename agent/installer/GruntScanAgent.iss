@@ -1,20 +1,20 @@
 ﻿; Ґрунт Сканер — installer. Two modes (Inno Setup's own choice dialog):
 ;   all users (admin): Program Files, autostart for everyone in HKLM — the IT way;
 ;   only me (no admin): %LOCALAPPDATA%\Programs, autostart in HKCU — the tray can turn it off.
-; Framework-dependent agent: .NET Desktop Runtime 10 and ASP.NET Core Runtime 10 (x64) must be there.
+; The agent runs on .NET Framework 4.8 — part of Windows 10 (1903+) and 11: nothing else to install.
 ;
-; Build (Windows, Inno Setup 6.4+ or 7), after `dotnet publish` into ..\out\win-x64:
+; Build (Windows, Inno Setup 6.4+ or 7), after `dotnet publish` into ..\out\agent:
 ;   iscc /DAppVersion=0.1.0 installer\GruntScanAgent.iss
 ; Deploy silently (Intune, PDQ, GPO startup script) — all users by default, /CURRENTUSER for only me:
 ;   GruntScanAgent-0.1.0-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-; Exit code 1 without the runtimes.
+; Exit code 1 without .NET Framework 4.8 (old Windows 10 that was never updated).
 
 #ifndef AppVersion
   #error Pass the version: iscc /DAppVersion=<version>
 #endif
 #ifndef SourceDir
   ; `dotnet publish` output, relative to this script.
-  #define SourceDir "..\out\win-x64"
+  #define SourceDir "..\out\agent"
 #endif
 
 #define AppExe "GruntScanAgent.exe"
@@ -39,6 +39,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; The agent is stopped by [Code], not by Restart Manager.
 CloseApplications=no
 UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=..\src\GruntScan.Agent.Windows\Assets\icon.ico
 UninstallDisplayName=Ґрунт Сканер
 OutputDir=Output
 OutputBaseFilename=GruntScanAgent-{#AppVersion}-x64
@@ -50,8 +51,9 @@ WizardStyle=modern
 Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [InstallDelete]
-; DLLs a previous version had and this one does not.
+; DLLs a previous version had and this one does not; *.json — the .NET 10 builds' runtimeconfig/deps (0.1.x).
 Type: files; Name: "{app}\*.dll"
+Type: files; Name: "{app}\*.json"
 
 [Files]
 ; Separate DLLs on purpose (NAPS2.Sdk is LGPL — they stay replaceable); NAPS2.Worker.exe — 32-bit TWAIN.
@@ -71,39 +73,24 @@ Name: "{autoprograms}\Ґрунт Сканер"; Filename: "{app}\{#AppExe}"
 Filename: "{app}\{#AppExe}"; Description: "Запустити Ґрунт Сканер"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
-// Global .NET install: InstallLocation from the registry (32-bit view, as the .NET installers
-// write it), else Program Files\dotnet. Any 10.x satisfies the agent (rollForward: Minor).
-function HasRuntime(const Framework: String): Boolean;
+// .NET Framework 4.8 or later: Release >= 528040 (Microsoft's documented detection key).
+function HasNetFx48(): Boolean;
 var
-  Root: String;
-  FindRec: TFindRec;
+  Release: Cardinal;
 begin
-  if not RegQueryStringValue(HKLM32, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64', 'InstallLocation', Root) then
-    Root := ExpandConstant('{commonpf64}\dotnet');
-  Result := FindFirst(AddBackslash(Root) + 'shared\' + Framework + '\10.*', FindRec);
-  if Result then
-    FindClose(FindRec);
+  Result := RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', Release)
+    and (Release >= 528040);
 end;
 
 function InitializeSetup(): Boolean;
-var
-  Missing: String;
 begin
-  Missing := '';
-  if not HasRuntime('Microsoft.WindowsDesktop.App') then
-    Missing := Missing + #13#10 + '• .NET Desktop Runtime 10 (x64)';
-  if not HasRuntime('Microsoft.AspNetCore.App') then
-    Missing := Missing + #13#10 + '• ASP.NET Core Runtime 10 (x64)';
-  Result := Missing = '';
+  Result := HasNetFx48;
   if Result then
     Exit;
-  // The runtimes install only for the whole machine: without admin rights, it's IT's job.
-  if IsAdminInstallMode then
-    Missing := 'Спершу встановіть:' + Missing + #13#10#13#10 + 'https://dotnet.microsoft.com/download/dotnet/10.0'
-  else
-    Missing := 'На комп''ютері немає:' + Missing + #13#10#13#10 +
-      'Їх ставлять з правами адміністратора — зверніться до IT або запустіть інсталятор від адміністратора.';
-  SuppressibleMsgBox(Missing, mbCriticalError, MB_OK, IDOK);
+  // Only a Windows 10 older than 1903 that never got updates; it installs for the whole machine.
+  SuppressibleMsgBox('Потрібен .NET Framework 4.8 — він є у Windows 10 (з версії 1903) і Windows 11.' + #13#10#13#10 +
+    'Оновіть Windows або встановіть його з правами адміністратора:' + #13#10 +
+    'https://dotnet.microsoft.com/download/dotnet-framework/net48', mbCriticalError, MB_OK, IDOK);
 end;
 
 // Running agents (any session) hold the files. Without admin rights only the user's own are ended. First politely: WM_CLOSE to the hidden window —

@@ -50,7 +50,7 @@ public sealed class JsonFileConfigStore(string path) : IConfigStore
     /// </summary>
     public static string DefaultPath()
     {
-        if (OperatingSystem.IsWindows())
+        if (Compat.IsWindows)
         {
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             return System.IO.Path.Combine(appData, "Grunt", "ScanAgent", "config.json");
@@ -72,7 +72,7 @@ public sealed class JsonFileConfigStore(string path) : IConfigStore
         }
         catch (JsonException)
         {
-            File.Move(Path, $"{Path}.broken-{DateTime.Now:yyyyMMddHHmmss}", overwrite: true);
+            Compat.MoveOverwrite(Path, $"{Path}.broken-{DateTime.Now:yyyyMMddHHmmss}");
             return new AgentConfig();
         }
     }
@@ -84,8 +84,10 @@ public sealed class JsonFileConfigStore(string path) : IConfigStore
             Directory.CreateDirectory(dir);
         var tmp = Path + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(config, ConfigJson.Options));
+#if NET
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.Move(tmp, Path, overwrite: true);
+#endif
+        Compat.MoveOverwrite(tmp, Path);
     }
 }

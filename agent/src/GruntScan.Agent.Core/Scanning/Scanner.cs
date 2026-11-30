@@ -82,9 +82,9 @@ public sealed class ScannerOptions
 
     public static IReadOnlyList<Driver> PlatformDrivers()
     {
-        if (OperatingSystem.IsWindows())
+        if (Compat.IsWindows)
             return [Driver.Wia, Driver.Twain, Driver.Escl];
-        if (OperatingSystem.IsMacOS())
+        if (Compat.IsMacOS)
             return [Driver.Apple, Driver.Escl];
         return [Driver.Sane, Driver.Escl];
     }
@@ -157,7 +157,7 @@ public sealed class Scanner : IDisposable
         PerSourceCaps?[] perSource = [caps.FlatbedCaps, caps.FeederCaps, caps.DuplexCaps];
         var dpi = perSource
             .SelectMany(s => s?.DpiCaps?.CommonValues ?? s?.DpiCaps?.Values ?? [])
-            .Distinct().Order().ToList();
+            .Distinct().OrderBy(d => d).ToList();
         var depths = perSource.Select(s => s?.BitDepthCaps).Where(b => b is not null).ToList();
         var colors = depths.Count == 0
             ? ScanWords.Colors.ToList()

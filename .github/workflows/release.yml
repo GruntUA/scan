@@ -1,0 +1,19 @@
+# Merging the pull request of `grunt release --app scan` into master tags the
+# `chore(release): vX.Y.Z` commit and publishes the GitHub release - the steps live in
+# the framework's workflow. The agent's installer is released separately (agent.yml,
+# tags agent-vX.Y.Z), so this one never sees those tags.
+name: Release
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    uses: GruntUA/Grunt/.github/workflows/release.yml@develop
+    permissions:
+      contents: write

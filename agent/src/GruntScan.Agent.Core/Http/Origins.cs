@@ -8,7 +8,7 @@ public static class Origins
     /// </summary>
     public static string? Normalize(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw) || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
+        if (raw is null || raw.Trim().Length == 0 || !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
             return null;
         if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
             return null;

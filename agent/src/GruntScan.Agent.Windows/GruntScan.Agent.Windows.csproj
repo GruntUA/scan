@@ -1,14 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Tray shell for Windows: runs in the user's session (the driver's own dialogs need it — not a service). -->
+  <!-- Tray shell for Windows: runs in the user's session (the driver's own dialogs need it — not a service).
+       .NET Framework 4.8 is part of Windows 10 (1903+) and 11: the person installs nothing else. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net48</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- 64-bit on 64-bit Windows (WIA, ESCL); 32-bit TWAIN drivers go through NAPS2.Worker.exe. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
     <AssemblyName>GruntScanAgent</AssemblyName>
     <RootNamespace>GruntScan.Agent.Windows</RootNamespace>
+    <!-- Explorer, taskbar, Start menu, Apps & features. Source: Assets/icon.svg (+ icon-16/-20.svg). -->
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+    <!-- Per-monitor DPI (with App.config), Windows 10/11 compatibility. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Tray and windows load it at the size they need. -->
+    <EmbeddedResource Include="Assets\icon.ico" LogicalName="GruntScan.Agent.Windows.icon.ico" />
+    <Compile Include="..\Shared\Polyfills.cs" Link="Polyfills.cs" />
+    <Using Include="System.Drawing" />
+    <Using Include="System.Windows.Forms" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\GruntScan.Agent.Core\GruntScan.Agent.Core.csproj" />

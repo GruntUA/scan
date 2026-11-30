@@ -1,5 +1,6 @@
-# Scanner agent (agent/): build, tests and the installer — on Windows, where the agent runs and
-# where Inno Setup's compiler runs. SANE tests need Linux with sane-utils: run them locally.
+# Scanner agent (agent/): built and tested only here, never on a server.
+#   windows — tests (net48, the shipped build, and net10.0), publish, Inno Setup installer;
+#   sane    — real scanning through SANE's virtual "test" backend (Linux, net10.0).
 name: Agent
 
 # Release: set <Version> in agent/Directory.Build.props, commit, then push the tag agent-v<Version>.
@@ -36,13 +37,14 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      # net48 (the shipped build) and net10.0; SANE tests run in the "sane" job.
       - name: Test
         run: dotnet test --configuration Release --filter "Category!=Sane"
 
       - name: Publish
         run: >-
-          dotnet publish src/GruntScan.Agent.Windows --configuration Release --runtime win-x64
-          --self-contained false -p:DebugType=none --output out/win-x64
+          dotnet publish src/GruntScan.Agent.Windows --configuration Release
+          -p:DebugType=none --output out/agent
 
       - name: Install Inno Setup
         run: |
@@ -71,9 +73,28 @@ jobs:
           path: agent/installer/Output/*.exe
           if-no-files-found: error
 
+  sane:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      # libsane.so.1 and its backends; tests enable only "test" (tests/…/sane/dll.conf via runsettings).
+      - name: SANE
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsane1
+
+      - name: Test
+        run: dotnet test tests/GruntScan.Agent.Tests --configuration Release --filter "Category=Sane"
+
   release:
     if: github.ref_type == 'tag'
-    needs: windows
+    needs: [windows, sane]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -91,5 +112,5 @@ jobs:
         # Not "latest": that is for the app's own releases; the agent's link goes into ScanSettings.
         run: >-
           gh release create "$TAG" setup/*.exe --title "Ґрунт Сканер ${TAG#agent-v}"
-          --notes "Інсталятор агента для Windows x64 (потрібні .NET Desktop і ASP.NET Core Runtime 10)."
+          --notes "Інсталятор агента для Windows 10/11 x64. Нічого додатково ставити не треба: .NET Framework 4.8 уже є у Windows."
           --latest=false

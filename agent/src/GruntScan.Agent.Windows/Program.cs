@@ -23,7 +23,8 @@ internal static class Program
         var uk = new CultureInfo("uk-UA");
         CultureInfo.DefaultThreadCurrentUICulture = uk;
         CultureInfo.CurrentUICulture = uk;
-        ApplicationConfiguration.Initialize();
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
 
         var store = new JsonFileConfigStore(JsonFileConfigStore.DefaultPath());
         // First run of a hand-copied agent: start with Windows from now on (the tray menu turns it

@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using GruntScan.Agent.Config;
 
 namespace GruntScan.Agent.Pairing;
@@ -46,7 +44,7 @@ public sealed class PairingService(OriginRegistry registry, TimeProvider time)
         public int Attempts { get; set; }
     }
 
-    private readonly Lock _gate = new();
+    private readonly object _gate = new();
     private readonly Dictionary<string, Pending> _pending = [];
 
     /// <summary>Show the code (raised on a pool thread — marshal to the UI thread).</summary>
@@ -87,9 +85,9 @@ public sealed class PairingService(OriginRegistry registry, TimeProvider time)
             if (_pending.Count < MaxPending)
             {
                 request = new PairingRequest(
-                    Id: Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)),
+                    Id: Compat.RandomHex(16),
                     Origin: origin,
-                    Code: RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6"),
+                    Code: Compat.RandomInt(1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture),
                     ExpiresAt: time.GetUtcNow() + Lifetime);
                 _pending[request.Id] = new Pending(request);
             }
@@ -138,8 +136,11 @@ public sealed class PairingService(OriginRegistry registry, TimeProvider time)
         PairingRequest? cancelled = null;
         lock (_gate)
         {
-            if (_pending.Remove(pairingId, out var pending))
+            if (_pending.TryGetValue(pairingId, out var pending))
+            {
+                _pending.Remove(pairingId);
                 cancelled = pending.Request;
+            }
         }
         if (cancelled is not null)
             Ended?.Invoke(cancelled, PairingEnd.Cancelled);
@@ -162,7 +163,5 @@ public sealed class PairingService(OriginRegistry registry, TimeProvider time)
     }
 
     private static bool CodesEqual(string expected, string? actual) =>
-        actual is not null
-        && CryptographicOperations.FixedTimeEquals(
-            Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual.Trim()));
+        actual is not null && Compat.FixedTimeEquals(expected, actual.Trim());
 }

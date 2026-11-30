@@ -17,22 +17,26 @@ public sealed class HttpApiTests : IAsyncLifetime
         await response.Content.ReadFromJsonAsync<JsonElement>();
 
     [Theory]
-    [InlineData("evil.example:47380")]
+    [InlineData("evil.example:{port}")]
     [InlineData("127.0.0.1:8080")]
     [InlineData("127.0.0.1")]
+    [InlineData("127.0.0.2:{port}")]
     public async Task Rejects_foreign_host(string host)
     {
         var request = TestAgent.Request(HttpMethod.Get, "/status");
-        request.Headers.Host = host;
+        request.Headers.Host = host.Replace("{port}", _agent.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
         var response = await _agent.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
-    [Fact]
-    public async Task Accepts_localhost_host()
+    [Theory]
+    [InlineData("localhost")]
+    [InlineData("LOCALHOST")]
+    [InlineData("[::1]")]
+    public async Task Accepts_loopback_names(string name)
     {
         var request = TestAgent.Request(HttpMethod.Get, "/status");
-        request.Headers.Host = "localhost:47380";
+        request.Headers.Host = $"{name}:{_agent.Port}";
         Assert.Equal(HttpStatusCode.OK, (await _agent.Client.SendAsync(request)).StatusCode);
     }
 
@@ -216,7 +220,31 @@ public sealed class HttpApiTests : IAsyncLifetime
         for (var i = 0; i < 3; i++)
             Assert.Equal(HttpStatusCode.OK, (await _agent.Send(HttpMethod.Post, "/pair", $"https://s{i}.example")).StatusCode);
         var response = await _agent.Send(HttpMethod.Post, "/pair", "https://s9.example");
-        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(429, (int)response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unknown_route_is_404_and_wrong_method_405()
+    {
+        var token = await _agent.Pair();
+        Assert.Equal(HttpStatusCode.NotFound, (await _agent.Send(HttpMethod.Get, "/nope", token: token)).StatusCode);
+        var wrong = await _agent.Send(HttpMethod.Put, "/devices", token: token);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, wrong.StatusCode);
+    }
+
+    [Fact]
+    public async Task Bad_json_bodies_are_400()
+    {
+        var start = await _agent.Send(HttpMethod.Post, "/pair");
+        Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+        var request = TestAgent.Request(HttpMethod.Post, "/pair/confirm");
+        request.Content = new StringContent("{ not json", System.Text.Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await _agent.Client.SendAsync(request)).StatusCode);
+
+        var token = await _agent.Pair();
+        var scan = TestAgent.Request(HttpMethod.Post, "/scans", token: token);
+        scan.Content = new StringContent("[1, 2]", System.Text.Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.BadRequest, (await _agent.Client.SendAsync(scan)).StatusCode);
     }
 
     [Fact]

@@ -10,7 +10,7 @@
 **Принцип:** ядро про сканування не знає нічого — воно дає лише точку розширення
 `file_sources` (IDEAS 6.34). Усе про сканер — тут і в локальному агенті.
 
-Оновлено: 2026-11-29 (інсталятор Inno Setup)
+Оновлено: 2026-11-30 (агент на .NET Framework 4.8, репо публічне)
 
 ---
 
@@ -18,10 +18,18 @@
 
 - Код: `apps/scan` у bench `~/my-site`, git локальний, лише коміт CLI
   («Initial commit (grunt create-app)»). GitHub-репозиторію ще немає — створює власник.
-- Агент — `agent/` (.NET 10): ядро, оболонка Windows і тести готові; етап 3 (діалог зі сканером)
+- **30.11: агент переведено на .NET Framework 4.8** (не закомічено): .NET 10 вимагав від користувача
+  .NET Desktop Runtime і ASP.NET Core Runtime — інсталятор зупинявся з попередженням. 4.8 є в Windows 10/11.
+  Kestrel замінено власним HTTP/1.1-сервером; 79 тестів net10 зелені, net48-тести компілюються
+  (запуск — CI на Windows). Далі — CI-збірка й перевірка інсталятора на Windows (див. етап 2).
+- **30.11: збірка агента — лише GitHub Actions** (власник): на сервері прибрано .NET SDK і кеші NuGet,
+  проєкт Headless видалено; job-и `windows` (тести net48+net10, інсталятор) і `sane` (ubuntu, `libsane1`,
+  справжнє сканування віртуальним сканером).
+  Репо — **GruntUA/scan, публічне** (локальний `origin` ще вказує на rareMaxim/scan — GitHub перенаправляє).
+- Агент — `agent/` (net48 + net10 для розробки): ядро, оболонка Windows і тести готові; етап 3 (діалог зі сканером)
   готовий і перевірений наживо; інсталятор Inno Setup (`agent/installer/`) і CI написано; усе не закомічено.
   Далі — GitHub-репо (власник) → перша збірка інсталятора в CI, перевірка на Windows з реальним
-  сканером; PR із виправленням Tailwind у ядрі — Grunt#305 (29.11), чекає CodeRabbit і злиття.
+  сканером; Grunt#305 (Tailwind) злито. Випуск ядра поки відкладено (власник, 29.11); репо поки приватне, згодом публічне.
 - Каркас — **лише командами `grunt`**; чого CLI не вміє — спершу виправляється ядро
   (IDEAS 9.6), потім застосунок.
 - `required_grunt = ">=0.26.1.dev0"` — тимчасово: точка `file_sources` у develop
@@ -45,7 +53,7 @@
 Браузер (сайт Ґрунту)                    ПК користувача
 ┌────────────────────────┐   HTTP     ┌──────────────────────────────┐
 │ file_sources/scanner.ts│──────────▶ │ Агент «Ґрунт Сканер»         │
-│ desk/ScannerDialog.vue    │ 127.0.0.1  │ (.NET 10, трей, автозапуск)  │
+│ desk/ScannerDialog.vue    │ 127.0.0.1  │ (.NET Fx 4.8, трей, автозапуск)│
 │  ↳ scan.api.client_    │  :<порт>   │  NAPS2.Sdk → WIA/TWAIN/ESCL  │
 │    settings (порт,     │            │  рідне вікно драйвера         │
 │    інсталятор, мін.    │            └──────────────────────────────┘
@@ -70,7 +78,8 @@
 живе в сесії 0 без UI. Тож агент — програма в треї, автозапуск через `HKCU\…\Run`.
 
 **Стек:**
-- NAPS2.Sdk 1.6.1 (LGPL-2.1+; сам застосунок NAPS2 — GPL, його не беремо). .NET 10 (LTS).
+- NAPS2.Sdk 1.6.1 (LGPL-2.1+; сам застосунок NAPS2 — GPL, його не беремо). Агент — .NET Framework 4.8
+  (є у Windows 10 1903+/11; NAPS2 має збірки `net462`), розробка й тести на Linux — .NET 10.
 - Не публікувати single-file: LGPL вимагає, щоб DLL можна було замінити (або тримати
   агент відкритим — рішення власника).
 - TWAIN на Windows — 32-біт: `NAPS2.Sdk.Worker.Win32` + `scanningContext.SetUpWin32Worker()`.
@@ -191,14 +200,34 @@ PNA-preflight заголовки не покладаємося.
   Драйвери на Windows: WIA+TWAIN+ESCL. Формат A4 (крім рідного UI), JPEG 85, мініатюри, PDF.
 - [x] Тести: 55 зелених — API на TestServer, справжнє сканування через SANE `test` (runsettings
   генерується в csproj — `dotnet test` без env), справжній Kestrel. Headless перевірено curl-ом.
+- [x] **Перехід на .NET Framework 4.8 (30.11, не закомічено)** — рішення власника замість self-contained
+  (~60 МБ) чи Go + NAPS2.Console (NAPS2 однаково треба везти, немає рідного UI/прогресу):
+  - Core — `net48;net10.0` (net10 — для тестів зі SANE на Linux), Windows — `net48` (AnyCPU, 64-біт; TWAIN — через worker).
+  - Kestrel → `Http/LoopbackHttpServer.cs`: свій HTTP/1.1 на `TcpListener(127.0.0.1)` (Windows —
+    `ExclusiveAddressUse`), keep-alive/конвеєр, тіло `Content-Length` або `chunked` (обидва — 400),
+    ліміти: заголовки 16 КБ/100, тіло 64 КБ, запит 30 с, 64 з'єднання. Не `HttpListener`: http.sys
+    вимагає URL ACL для `127.0.0.1` без адміна і слухає всі інтерфейси. `Router.cs` (404/405),
+    `LoopbackGuard` — та сама логіка, без ASP.NET. Ендпоінти й контракт не змінилися — фронтенд не чіпали.
+  - `Compat.cs` — крипто/файли/ОС для обох рантаймів; `src/Shared/Polyfills.cs` — `init`/`required`;
+    `SimpleLoggerFactory` (Windows → Event Log «.NET Runtime») — без пакетів логування.
+  - Пакети лише під net48: System.Text.Json, Microsoft.Bcl.TimeProvider/AsyncInterfaces 10.0.15.
+  - Тести: TestServer → справжній сервер на вільному порту; нові `HttpServerTests` (сирі сокети: розбір,
+    chunked, конвеєр, 204, 400/413/431/501/505, зайнятий порт, 500). net10 — 79 зелених (з SANE);
+    на Windows CI — ще й net48.
+  - Вихід Windows-збірки: 31 МБ з pdb (22 МБ — `NAPS2.Worker.exe`), `GruntScanAgent.exe.config` з
+    binding redirects обов'язковий. Інсталятор: перевірка `.NET Framework 4.8` (`Release` ≥ 528040)
+    замість рантаймів .NET 10; прибирає `*.json` від старих збірок; `publish` → `out/agent`.
 - [x] Оболонка Windows: трей (версія, порт, «Підключені сайти…», «Запускати разом з Windows», «Вийти»),
   вікно коду спарювання (TopMost, origin, відлік, «Скасувати» → скасовує спарювання), список
   сайтів з «Від'єднати», автозапуск `HKCU\…\Run` (вмикається при першому запуску), один екземпляр
   (mutex), `SetUpWin32Worker()` для TWAIN, `DialogParent` — прихована форма, помилки в Event Log.
-  Збирається на Linux; `publish -r win-x64 --self-contained` кладе `NAPS2.Worker.exe`.
+  Збирається на Linux; `publish` кладе `NAPS2.Worker.exe`.
+- [x] Перевірено власником на Windows з віртуальним TWAIN (twain-samples 2.5.0, win32 DS) — усе ок (29.11).
 - [ ] **Перевірка на Windows** з реальним сканером: WIA, TWAIN (32-біт), рідний UI (чи не ховається
   діалог драйвера за браузером — власник у нього прихована форма), трей, автозапуск, LNA-дозвіл у Chrome.
-- [ ] Іконка агента (зараз `SystemIcons.Application`).
+- [x] Іконка агента (29.11, не закомічено): `Assets/icon.svg` — зелена плитка ядра (#16a34a) + Lucide
+  `scan-line` (іконка застосунку); 16 і 20 px перемальовано по пікселях (`icon-16/-20.svg`); `make_icon.py` → `icon.ico`
+  (9 розмірів). exe (`ApplicationIcon`), трей і вікна (`AppIcon`), інсталятор (`SetupIconFile`).
 - [x] Інсталятор (29.11, не закомічено) — **Inno Setup** (`agent/installer/GruntScanAgent.iss`; спершу був
   WiX/MSI — замінено за рішенням власника): режими «для всіх» (адмін, Program Files, HKLM) і «лише для
   мене» (без адміна, `%LOCALAPPDATA%\Programs`, HKCU) — `PrivilegesRequiredOverridesAllowed=dialog
@@ -210,13 +239,16 @@ PNA-preflight заголовки не покладаємося.
   запуск після ручного встановлення (`postinstall skipifsilent runasoriginaluser`); прибирання старих DLL;
   `THIRD-PARTY-NOTICES.txt`. CI `.github/workflows/agent.yml`: тести без SANE → publish → Inno Setup 7.1.1
   (SHA-256 з `.issig`) → ISCC → артефакт. **Ще жодного разу не зібрано** (на Linux немає ISCC/Wine).
-- [ ] Перевірити інсталятор на Windows: обидва режими (і «для всіх» поверх «лише для мене»), без рантаймів (повідомлення, код 1), з рантаймами, автозапуск
+- [ ] **Перевірити net48-агент на Windows** (30.11): запуск без жодних рантаймів .NET 10, трей, спарювання,
+  сканування з віртуальним TWAIN і WIA, PerMonitorV2 DPI (`App.config` + `app.manifest`), Event Log,
+  зайнятий порт (другий користувач) — повідомлення, оновлення поверх 0.1.0 (.NET 10).
+- [ ] Перевірити інсталятор на Windows: обидва режими (і «для всіх» поверх «лише для мене»), автозапуск
   для другого користувача, оновлення поверх запущеного агента (і в іншій сесії), видалення, `/VERYSILENT`. Розмір win-x64 (після переходу на Gdi):
   framework-dependent — 27 МБ / **11 МБ** у tgz (22 МБ з них — `NAPS2.Worker.exe` для TWAIN);
   self-contained — 163 МБ / 67 МБ (рантайм) — див. «Відкриті питання».
 - [x] CI: `.github/workflows/agent.yml` — репо rareMaxim/scan (приватне), перший прогін 29.11 зелений:
   Inno Setup 7.1.1 зібрав інсталятор 9,6 МБ, 45 тестів. Випуск — тег `agent-v<Version>` → GitHub Release
-  (додано 29.11, ще не пробувано). Приватне репо → файли релізу без входу не завантажити.
+  — працює: реліз agent-v0.1.0 (29.11). Приватне репо → файли релізу без входу не завантажити.
 
 ### 3. Діалог зі сканером — ✅ (29.11, не закомічено)
 - [x] `desk/ScanPanel.vue` (стан «ready» у ScannerDialog): пристрої (пошук із спінером, «Шукати ще
@@ -237,13 +269,18 @@ PNA-preflight заголовки не покладаємося.
 - [x] **Виправлено ядро** (`apps/grunt/frontend/src/assets/main.css`, не закомічено): `@source
   "../../../../*/desk"` з glob Tailwind бере як шаблон файлів — збігалися самі теки, жоден файл, тож
   класи застосунків генерувались лише ті, що є і в ядрі. Тепер `*/desk/**/*.{vue,ts}` (і
-  dashboard_widgets). PR Grunt#305 (29.11).
+  dashboard_widgets). Grunt#305 злито 29.11, не випущено.
 - Пастка dev: Vite, запущений до появи застосунку, не бачить його `file_sources` (glob) — `touch
   apps/grunt/frontend/src/core/fileSources.ts`; перезапуск `grunt serve` теж допомагає.
 
 ### 4. Випуск
-- [ ] Ядро з `file_sources` випущено → `required_grunt` = справжня версія.
-- [ ] GitHub-репо (власник), README, `grunt release`.
+- [ ] Ядро з `file_sources` випущено → `required_grunt` = справжня версія (випуск ядра відкладено).
+- [x] GitHub-репо rareMaxim/scan (власник, 29.11; поки приватне).
+- [x] Підготовка (29.11, не закомічено): `.github/workflows/release.yml` (спільний workflow ядра, як у
+  mlt_portal); README застосунку (як працює, налаштування, агент, браузер, два види випусків);
+  **hatch-vcs рахує лише теги `v*`** (`raw-options.scm.git.describe_command --match v[0-9]*`) — інакше тег
+  агента `agent-v0.1.0` робив пакет scan версією `0.1.1.dev0`. ruff, pytest 3, pyright чисто.
+- [ ] `grunt release --app scan` (v0.1.0) — після випуску ядра.
 
 ### Пізніше
 - OCR (Tesseract, `ukr`) — PDF з текстовим шаром.
@@ -263,10 +300,19 @@ PNA-preflight заголовки не покладаємося.
 - 2026-11-29 — агент лише для Windows (власник). Linux — тільки середовище розробки (Headless, тести на SANE).
 - 2026-11-29 — агент ставить IT з правами адміністратора → framework-dependent (.NET 10, ~11 МБ),
   інсталятор на всю машину, рантайми — передумова інсталятора; автозапуск — HKLM від інсталятора.
+  *(30.11 замінено: .NET Framework 4.8, рантайми не потрібні.)*
 - 2026-11-29 — зображення NAPS2: GDI+ в агенті Windows, Skia лише для розробки на Linux; не ImageSharp.
 - 2026-11-29 — інсталятор — Inno Setup (EXE), не WiX/MSI (власнику до вподоби; WiX 6/7 — під OSMF EULA).
   Розгортання — Intune Win32 app / скрипт; GPO «Software installation» не підтримується. Без адміна —
   «лише для мене» в профіль (пропозиція власника), якщо рантайми .NET 10 уже стоять. Рантайми .NET 10 — передумова.
+- 2026-11-30 — агент на **.NET Framework 4.8** (власник обрав з трьох: self-contained .NET 10 ~60 МБ;
+  Go + NAPS2.Console; net48). Причина — інсталятор вимагав .NET Desktop + ASP.NET Core Runtime 10.
+  HTTP — власний сервер на `TcpListener`, не Kestrel і не `HttpListener` (http.sys).
+- 2026-11-30 — репо стало публічним: GruntUA/scan.
+- 2026-11-30 — агент збирається й тестується **лише в GitHub Actions**, на сервері .NET SDK немає (власник).
+  Headless (агент у терміналі на Linux) видалено; SANE-тести — job `sane` на ubuntu-latest.
+- 2026-11-29 — випуск ядра v0.27.0 (file_sources) поки відкладено; репо scan приватне, згодом стане публічним
+  (тоді `installer_url` → файл релізу agent-v*).
 - 2026-11-29 — API розширено: `GET /devices/caps`, `POST /scans/{id}/pages`, `page` у `result`.
 
 ## Відкриті питання

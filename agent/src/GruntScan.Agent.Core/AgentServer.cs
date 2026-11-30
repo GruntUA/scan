@@ -1,14 +1,9 @@
-using System.Net;
-using System.Text.Json;
 using GruntScan.Agent.Config;
 using GruntScan.Agent.Http;
 using GruntScan.Agent.Pairing;
 using GruntScan.Agent.Scanning;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http.Json;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace GruntScan.Agent;
 
@@ -16,14 +11,14 @@ public sealed class AgentServerOptions
 {
     public required IConfigStore ConfigStore { get; init; }
 
-    /// <summary>Overrides the port from the config (tests, <c>--port</c>).</summary>
+    /// <summary>Overrides the port from the config (tests, <c>--port</c>); 0 — any free port.</summary>
     public int? Port { get; init; }
 
     public required ScannerOptions Scanner { get; init; }
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
-    public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
+    public ILoggerFactory LoggerFactory { get; init; } = NullLoggerFactory.Instance;
 }
 
 /// <summary>
@@ -32,70 +27,65 @@ public sealed class AgentServerOptions
 /// </summary>
 public sealed class AgentServer : IAsyncDisposable
 {
-    private AgentServer(WebApplication app, int port)
+    private readonly LoopbackHttpServer _http;
+    private readonly LoopbackGuard _guard;
+    private readonly Router _router = new();
+
+    private AgentServer(AgentServerOptions options)
     {
-        App = app;
-        Port = port;
-        Origins = app.Services.GetRequiredService<OriginRegistry>();
-        Pairing = app.Services.GetRequiredService<PairingService>();
-        Jobs = app.Services.GetRequiredService<ScanJobManager>();
-        Scanner = app.Services.GetRequiredService<Scanner>();
-    }
-
-    public WebApplication App { get; }
-    public int Port { get; }
-    public OriginRegistry Origins { get; }
-    public PairingService Pairing { get; }
-    public ScanJobManager Jobs { get; }
-    public Scanner Scanner { get; }
-
-    /// <param name="configure">Extra host setup — tests swap Kestrel for <c>UseTestServer()</c>.</param>
-    public static AgentServer Create(AgentServerOptions options, Action<WebApplicationBuilder>? configure = null)
-    {
-        var registry = new OriginRegistry(options.ConfigStore, options.Time);
-        var port = options.Port ?? registry.Port;
-
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        options.ConfigureLogging?.Invoke(builder.Logging);
-        builder.WebHost.ConfigureKestrel(kestrel =>
-        {
-            kestrel.AddServerHeader = false;
-            kestrel.Limits.MaxRequestBodySize = 64 * 1024;
-            kestrel.Listen(IPAddress.Loopback, port);
-        });
-        builder.Services.Configure<JsonOptions>(o =>
-        {
-            o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
-            o.SerializerOptions.TypeInfoResolverChain.Insert(0, AgentJson.Default);
-        });
-        builder.Services.AddSingleton(options.Time);
-        builder.Services.AddSingleton(registry);
-        builder.Services.AddSingleton(new AgentEndpointsOptions(port));
-        builder.Services.AddSingleton<PairingService>();
-        builder.Services.AddSingleton(sp => new Scanner(new ScannerOptions
+        Origins = new OriginRegistry(options.ConfigStore, options.Time);
+        Pairing = new PairingService(Origins, options.Time);
+        Scanner = new Scanner(new ScannerOptions
         {
             ImageContext = options.Scanner.ImageContext,
             Drivers = options.Scanner.Drivers,
             ConfigureContext = options.Scanner.ConfigureContext,
             DialogParent = options.Scanner.DialogParent,
             DeviceSearchTimeout = options.Scanner.DeviceSearchTimeout,
-            Logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger<Scanner>(),
-        }));
-        builder.Services.AddSingleton(sp => new ScanJobManager(
-            sp.GetRequiredService<Scanner>(), options.Time,
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<ScanJobManager>()));
-        configure?.Invoke(builder);
-
-        var app = builder.Build();
-        app.UseMiddleware<LoopbackGuard>();
-        AgentEndpoints.Map(app);
-        return new AgentServer(app, port);
+            Logger = options.LoggerFactory.CreateLogger<Scanner>(),
+        });
+        Jobs = new ScanJobManager(Scanner, options.Time, options.LoggerFactory.CreateLogger<ScanJobManager>());
+        _http = new LoopbackHttpServer(
+            options.Port ?? Origins.Port, Handle, options.LoggerFactory.CreateLogger<LoopbackHttpServer>());
+        _guard = new LoopbackGuard(Origins, () => _http.Port);
+        AgentEndpoints.Map(_router, Origins, Pairing, Scanner, Jobs);
     }
 
-    public Task StartAsync(CancellationToken cancel = default) => App.StartAsync(cancel);
+    /// <summary>The port it listens on (the real one after <see cref="StartAsync"/> when asked for 0).</summary>
+    public int Port => _http.Port;
 
-    public Task StopAsync(CancellationToken cancel = default) => App.StopAsync(cancel);
+    public OriginRegistry Origins { get; }
+    public PairingService Pairing { get; }
+    public ScanJobManager Jobs { get; }
+    public Scanner Scanner { get; }
 
-    public async ValueTask DisposeAsync() => await App.DisposeAsync();
+    public static AgentServer Create(AgentServerOptions options) => new(options);
+
+    /// <exception cref="System.Net.Sockets.SocketException">The port is taken.</exception>
+    public Task StartAsync()
+    {
+        _http.Start();
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync() => _http.StopAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        await _http.StopAsync().ConfigureAwait(false);
+        Jobs.Dispose();
+        Scanner.Dispose();
+    }
+
+    private async Task<AgentResponse> Handle(AgentRequest request, CancellationToken cancel)
+    {
+        var response = _guard.Check(request) ?? await _router.Dispatch(request, cancel).ConfigureAwait(false);
+        response.Headers["Cache-Control"] = "no-store";
+        if (request.AllowedOrigin is { } origin)
+        {
+            response.Headers["Access-Control-Allow-Origin"] = origin;
+            response.Headers["Vary"] = "Origin";
+        }
+        return response;
+    }
 }

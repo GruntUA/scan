@@ -18,6 +18,7 @@ internal sealed class PairedSitesForm : Form
     {
         _server = server;
         Text = $"{AgentInfo.Name} — підключені сайти";
+        Icon = AppIcon.Window;
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(560, 320);
         MinimizeBox = false;
@@ -52,7 +53,7 @@ internal sealed class PairedSitesForm : Form
     private void OnChanged()
     {
         if (IsHandleCreated)
-            BeginInvoke(Refill);
+            BeginInvoke(new Action(Refill));
     }
 
     private void Refill()

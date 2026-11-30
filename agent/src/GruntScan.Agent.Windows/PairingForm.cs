@@ -20,6 +20,7 @@ internal sealed class PairingForm : Form
         _cancel = cancel;
 
         Text = $"{AgentInfo.Name} — підключення сайту";
+        Icon = AppIcon.Window;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = false;
@@ -50,7 +51,7 @@ internal sealed class PairingForm : Form
         {
             AutoSize = true,
             Font = new Font("Segoe UI", 28f, FontStyle.Bold),
-            Text = $"{request.Code[..3]} {request.Code[3..]}",
+            Text = $"{request.Code.Substring(0, 3)} {request.Code.Substring(3)}",
             Margin = new Padding(0, 8, 0, 8),
         });
         layout.Controls.Add(new Label

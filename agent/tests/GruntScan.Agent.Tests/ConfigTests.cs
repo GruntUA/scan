@@ -5,7 +5,8 @@ namespace GruntScan.Agent.Tests;
 
 public sealed class ConfigTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("grunt-scan-agent-").FullName;
+    private readonly string _dir = Directory.CreateDirectory(
+        Path.Combine(Path.GetTempPath(), "grunt-scan-agent-" + Guid.NewGuid().ToString("N"))).FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
@@ -20,8 +21,10 @@ public sealed class ConfigTests : IDisposable
         var text = File.ReadAllText(path);
         Assert.DoesNotContain(token, text);
         Assert.Contains("\"token_hash\"", text);
+#if NET
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+#endif
 
         var reloaded = new OriginRegistry(new JsonFileConfigStore(path), TimeProvider.System);
         Assert.True(reloaded.IsValid("https://a.example", token));

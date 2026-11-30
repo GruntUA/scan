@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/GruntScan.Agent.Core/GruntScan.Agent.Core.csproj" />
-    <Project Path="src/GruntScan.Agent.Headless/GruntScan.Agent.Headless.csproj" />
     <Project Path="src/GruntScan.Agent.Windows/GruntScan.Agent.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">

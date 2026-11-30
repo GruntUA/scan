@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NAPS2.Images;
@@ -22,7 +21,7 @@ public sealed record ScanJobView(string Id, string State, int Pages, string? Err
 /// </summary>
 public sealed class ScanJob
 {
-    private readonly Lock _gate = new();
+    private readonly object _gate = new();
     private readonly List<ProcessedImage> _pages = [];
     private CancellationTokenSource _cancel = new();
 
@@ -33,7 +32,7 @@ public sealed class ScanJob
         Touched = now;
     }
 
-    public string Id { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(12));
+    public string Id { get; } = Compat.RandomHex(12);
     public string Origin { get; }
     public ScanRequest Request { get; private set; }
     public ScanState State { get; private set; } = ScanState.Ready;

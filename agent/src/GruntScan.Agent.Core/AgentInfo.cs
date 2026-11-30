@@ -13,9 +13,9 @@ public static class AgentInfo
     {
         var info = typeof(AgentInfo).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (string.IsNullOrEmpty(info))
+        if (info is null or "")
             return typeof(AgentInfo).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
         var plus = info.IndexOf('+');
-        return plus < 0 ? info : info[..plus];
+        return plus < 0 ? info : info.Substring(0, plus);
     }
 }

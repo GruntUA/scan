@@ -1,14 +1,12 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using GruntScan.Agent.Config;
 using GruntScan.Agent.Pairing;
 using GruntScan.Agent.Scanning;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 
 namespace GruntScan.Agent.Http;
-
-public sealed record AgentEndpointsOptions(int Port);
 
 public sealed record StatusResponse(string Version, bool Paired);
 public sealed record PairStartResponse(string PairingId);
@@ -35,7 +33,7 @@ public sealed record ScanRequestBody
 [JsonSerializable(typeof(ScanJobView))]
 [JsonSerializable(typeof(DeviceCaps))]
 [JsonSerializable(typeof(IReadOnlyList<DeviceInfo>))]
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = true)]
 internal sealed partial class AgentJson : JsonSerializerContext;
 
 /// <summary>The HTTP API (see apps/scan/PLAN.md, «Агент» and «Контракт з агентом»).</summary>
@@ -44,59 +42,57 @@ public static class AgentEndpoints
     public const int MinDpi = 50;
     public const int MaxDpi = 1200;
 
-    public static void Map(IEndpointRouteBuilder app)
+    public static void Map(Router app, OriginRegistry registry, PairingService pairing, Scanner scanner, ScanJobManager jobs)
     {
-        app.MapGet("/status", (HttpContext ctx, OriginRegistry registry) =>
+        app.Map("GET", "/status", (req, _) =>
         {
-            var origin = Origin(ctx);
-            var paired = origin is not null && registry.IsValid(origin, LoopbackGuard.BearerToken(ctx.Request));
-            return Results.Ok(new StatusResponse(AgentInfo.Version, paired));
+            var paired = req.Origin is { } origin && registry.IsValid(origin, LoopbackGuard.BearerToken(req));
+            return Json(new StatusResponse(AgentInfo.Version, paired), AgentJson.Default.StatusResponse);
         });
 
-        app.MapPost("/pair", (HttpContext ctx, PairingService pairing) =>
+        app.Map("POST", "/pair", (req, _) =>
         {
-            var origin = Origin(ctx);
-            if (origin is null)
+            if (req.Origin is not { } origin)
                 return Text(StatusCodes.Status400BadRequest, "Спарювання — лише зі сторінки сайту (потрібен Origin)");
             var request = pairing.Start(origin);
             return request is null
                 ? Text(StatusCodes.Status429TooManyRequests, "Забагато спарювань одночасно — спробуйте за хвилину")
-                : Results.Ok(new PairStartResponse(request.Id));
+                : Json(new PairStartResponse(request.Id), AgentJson.Default.PairStartResponse);
         });
 
-        app.MapPost("/pair/confirm", (HttpContext ctx, PairConfirmRequest body, PairingService pairing) =>
+        app.Map("POST", "/pair/confirm", (req, _) =>
         {
-            var origin = Origin(ctx);
-            if (origin is null || string.IsNullOrEmpty(body.PairingId) || string.IsNullOrEmpty(body.Code))
+            var body = Body(req, AgentJson.Default.PairConfirmRequest);
+            if (req.Origin is not { } origin || body is not { PairingId: { Length: > 0 } pairingId, Code: { Length: > 0 } code })
                 return Text(StatusCodes.Status400BadRequest, "Потрібні pairing_id і code");
-            var (result, token) = pairing.Confirm(origin, body.PairingId, body.Code);
+            var (result, token) = pairing.Confirm(origin, pairingId, code);
             return result switch
             {
-                ConfirmResult.Ok => Results.Ok(new PairConfirmResponse(token!)),
+                ConfirmResult.Ok => Json(new PairConfirmResponse(token!), AgentJson.Default.PairConfirmResponse),
                 ConfirmResult.WrongCode => Text(StatusCodes.Status400BadRequest, "Невірний код"),
                 _ => Text(StatusCodes.Status410Gone, "Спарювання не знайдено або час минув — почніть знову"),
             };
         });
 
-        app.MapDelete("/pair", (HttpContext ctx, OriginRegistry registry, ScanJobManager jobs) =>
+        app.Map("DELETE", "/pair", (req, _) =>
         {
-            var origin = Origin(ctx)!;
+            var origin = req.Origin!;
             jobs.DeleteAll(origin);
             registry.Forget(origin);
-            return Results.NoContent();
+            return AgentResponse.Empty(StatusCodes.Status204NoContent);
         });
 
-        app.MapGet("/devices", async (Scanner scanner, CancellationToken cancel) =>
-            Results.Ok(await scanner.GetDevices(cancel)));
+        app.Map("GET", "/devices", async (_, _, cancel) =>
+            Json(await scanner.GetDevices(cancel), AgentJson.Default.IReadOnlyListDeviceInfo));
 
-        app.MapGet("/devices/caps", async (string? driver, string? id, Scanner scanner, CancellationToken cancel) =>
+        app.Map("GET", "/devices/caps", async (req, _, cancel) =>
         {
-            var d = ScanWords.ParseDriver(driver);
-            if (d is null || !scanner.Supports(d.Value) || string.IsNullOrEmpty(id))
+            var d = ScanWords.ParseDriver(req.QueryValue("driver"));
+            if (d is null || !scanner.Supports(d.Value) || req.QueryValue("id") is not { Length: > 0 } id)
                 return Text(StatusCodes.Status400BadRequest, "Потрібні driver і id");
             try
             {
-                return Results.Ok(await scanner.GetCaps(d.Value, id, cancel));
+                return Json(await scanner.GetCaps(d.Value, id, cancel), AgentJson.Default.DeviceCaps);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
@@ -104,67 +100,76 @@ public static class AgentEndpoints
             }
         });
 
-        app.MapPost("/scans", (HttpContext ctx, ScanRequestBody body, Scanner scanner, ScanJobManager jobs) =>
+        app.Map("POST", "/scans", (req, _) =>
         {
+            var body = Body(req, AgentJson.Default.ScanRequestBody);
+            if (body is null)
+                return Text(StatusCodes.Status400BadRequest, "Потрібне тіло запиту (JSON)");
             var (request, error) = Validate(body, null, scanner);
             if (request is null)
                 return Text(StatusCodes.Status400BadRequest, error!);
-            var (result, job) = jobs.Start(Origin(ctx)!, request);
+            var (result, job) = jobs.Start(req.Origin!, request);
             return result switch
             {
-                StartResult.Started => Results.Accepted($"/scans/{job!.Id}", new ScanStartResponse(job.Id)),
+                StartResult.Started => Accepted(job!.Id),
                 StartResult.TooManyJobs => Text(StatusCodes.Status429TooManyRequests, "Забагато незавершених сканувань"),
                 _ => Busy(),
             };
         });
 
-        app.MapGet("/scans/{id}", (HttpContext ctx, string id, ScanJobManager jobs) =>
-            jobs.Get(Origin(ctx)!, id) is { } job ? Results.Ok(job.View()) : NotFound());
+        app.Map("GET", "/scans/{id}", (req, v) =>
+            jobs.Get(req.Origin!, v["id"]) is { } job ? Json(job.View(), AgentJson.Default.ScanJobView) : NotFound());
 
         // One more pass into the same job; the body (optional) overrides the job's settings.
-        app.MapPost("/scans/{id}/pages", async (HttpContext ctx, string id, Scanner scanner, ScanJobManager jobs) =>
+        app.Map("POST", "/scans/{id}/pages", (req, v) =>
         {
-            var origin = Origin(ctx)!;
+            var origin = req.Origin!;
+            var id = v["id"];
             var job = jobs.Get(origin, id);
             if (job is null)
                 return NotFound();
             ScanRequest? request = null;
-            if (ctx.Request.ContentLength > 0)
+            if (req.Body.Length > 0)
             {
-                var body = await ctx.Request.ReadFromJsonAsync(AgentJson.Default.ScanRequestBody);
-                (request, var error) = Validate(body ?? new ScanRequestBody(), job.Request, scanner);
+                var body = Body(req, AgentJson.Default.ScanRequestBody);
+                if (body is null)
+                    return Text(StatusCodes.Status400BadRequest, "Неправильне тіло запиту (JSON)");
+                (request, var error) = Validate(body, job.Request, scanner);
                 if (request is null)
                     return Text(StatusCodes.Status400BadRequest, error!);
             }
             return jobs.Continue(origin, id, request) switch
             {
-                StartResult.Started => Results.Accepted($"/scans/{id}", new ScanStartResponse(id)),
+                StartResult.Started => Accepted(id),
                 StartResult.NotFound => NotFound(),
                 _ => Busy(),
             };
         });
 
-        app.MapGet("/scans/{id}/pages/{n:int}/thumb", async (
-            HttpContext ctx, string id, int n, int? size, Scanner scanner, ScanJobManager jobs) =>
+        app.Map("GET", "/scans/{id}/pages/{n:int}/thumb", async (req, v, _) =>
         {
-            using var page = jobs.Get(Origin(ctx)!, id)?.ClonePage(n);
+            if (!TryInt(req, "size", out var size))
+                return Text(StatusCodes.Status400BadRequest, "size — ціле число");
+            using var page = jobs.Get(req.Origin!, v["id"])?.ClonePage(v.Int("n"));
             if (page is null)
                 return NotFound();
-            return Results.Bytes(await scanner.Thumbnail(page, Math.Clamp(size ?? 256, 64, 1024)), "image/jpeg");
+            var side = Math.Max(64, Math.Min(1024, size ?? 256));
+            return AgentResponse.Bytes(await scanner.Thumbnail(page, side), "image/jpeg");
         });
 
-        app.MapDelete("/scans/{id}/pages/{n:int}", (HttpContext ctx, string id, int n, ScanJobManager jobs) =>
-            jobs.Get(Origin(ctx)!, id)?.RemovePage(n) == true ? Results.NoContent() : NotFound());
+        app.Map("DELETE", "/scans/{id}/pages/{n:int}", (req, v) =>
+            jobs.Get(req.Origin!, v["id"])?.RemovePage(v.Int("n")) == true
+                ? AgentResponse.Empty(StatusCodes.Status204NoContent)
+                : NotFound());
 
-        app.MapGet("/scans/{id}/result", async (
-            HttpContext ctx, string id, string? format, int? page, Scanner scanner, ScanJobManager jobs) =>
+        app.Map("GET", "/scans/{id}/result", async (req, v, _) =>
         {
-            var job = jobs.Get(Origin(ctx)!, id);
+            var job = jobs.Get(req.Origin!, v["id"]);
             if (job is null)
                 return NotFound();
             if (job.State == ScanState.Scanning)
                 return Text(StatusCodes.Status409Conflict, "Сканування ще триває");
-            switch (format ?? "pdf")
+            switch (req.QueryValue("format") ?? "pdf")
             {
                 case "pdf":
                 {
@@ -173,7 +178,7 @@ public static class AgentEndpoints
                     {
                         if (pages.Count == 0)
                             return Text(StatusCodes.Status409Conflict, "Немає жодної сторінки");
-                        return Results.File(await scanner.Pdf(pages), "application/pdf", "scan.pdf");
+                        return AgentResponse.Bytes(await scanner.Pdf(pages), "application/pdf", "scan.pdf");
                     }
                     finally
                     {
@@ -182,19 +187,21 @@ public static class AgentEndpoints
                 }
                 case "jpeg":
                 {
+                    if (!TryInt(req, "page", out var page))
+                        return Text(StatusCodes.Status400BadRequest, "page — ціле число");
                     var n = page ?? (job.PageCount == 1 ? 1 : 0);
                     if (n == 0)
                         return Text(StatusCodes.Status400BadRequest, "Сторінок кілька — вкажіть page");
                     using var image = job.ClonePage(n);
-                    return image is null ? NotFound() : Results.File(scanner.Jpeg(image), "image/jpeg", $"scan-{n}.jpg");
+                    return image is null ? NotFound() : AgentResponse.Bytes(scanner.Jpeg(image), "image/jpeg", $"scan-{n}.jpg");
                 }
                 default:
                     return Text(StatusCodes.Status400BadRequest, "format — pdf або jpeg");
             }
         });
 
-        app.MapDelete("/scans/{id}", (HttpContext ctx, string id, ScanJobManager jobs) =>
-            jobs.Delete(Origin(ctx)!, id) ? Results.NoContent() : NotFound());
+        app.Map("DELETE", "/scans/{id}", (req, v) =>
+            jobs.Delete(req.Origin!, v["id"]) ? AgentResponse.Empty(StatusCodes.Status204NoContent) : NotFound());
     }
 
     internal static (ScanRequest? Request, string? Error) Validate(ScanRequestBody body, ScanRequest? basis, Scanner scanner)
@@ -204,7 +211,7 @@ public static class AgentEndpoints
         if (driver is null || !scanner.Supports(driver.Value))
             return (null, $"Драйвер не підтримується: {driverName}");
         var deviceId = body.DeviceId ?? basis?.DeviceId;
-        if (string.IsNullOrEmpty(deviceId))
+        if (deviceId is null or "")
             return (null, "Потрібен device_id");
         var source = body.Source ?? basis?.Source ?? ScanWords.SourceAuto;
         if (!ScanWords.Sources.Contains(source))
@@ -226,12 +233,45 @@ public static class AgentEndpoints
         }, null);
     }
 
-    private static string? Origin(HttpContext ctx) => ctx.Items[LoopbackGuard.OriginItem] as string;
+    /// <summary>The JSON body, or <c>null</c> when there is none or it does not parse.</summary>
+    private static T? Body<T>(AgentRequest req, JsonTypeInfo<T> type) where T : class
+    {
+        if (req.Body.Length == 0)
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize(req.Body, type);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
-    private static IResult Text(int status, string message) =>
-        Results.Text(message, "text/plain; charset=utf-8", statusCode: status);
+    /// <summary>An optional integer query parameter; <c>false</c> when it is there but not a number.</summary>
+    private static bool TryInt(AgentRequest req, string name, out int? value)
+    {
+        value = null;
+        if (req.QueryValue(name) is not { } raw)
+            return true;
+        if (!int.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n))
+            return false;
+        value = n;
+        return true;
+    }
 
-    private static IResult NotFound() => Text(StatusCodes.Status404NotFound, "Сканування не знайдено");
+    private static AgentResponse Json<T>(T value, JsonTypeInfo<T> type) => AgentResponse.Json(value, type);
 
-    private static IResult Busy() => Text(StatusCodes.Status409Conflict, "Сканер зайнятий — дочекайтеся кінця сканування");
+    private static AgentResponse Accepted(string id)
+    {
+        var response = AgentResponse.Json(StatusCodes.Status202Accepted, new ScanStartResponse(id), AgentJson.Default.ScanStartResponse);
+        response.Headers["Location"] = $"/scans/{id}";
+        return response;
+    }
+
+    private static AgentResponse Text(int status, string message) => AgentResponse.Text(status, message);
+
+    private static AgentResponse NotFound() => Text(StatusCodes.Status404NotFound, "Сканування не знайдено");
+
+    private static AgentResponse Busy() => Text(StatusCodes.Status409Conflict, "Сканер зайнятий — дочекайтеся кінця сканування");
 }

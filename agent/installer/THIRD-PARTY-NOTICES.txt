@@ -18,4 +18,8 @@ SharpZipLib — MIT
 SimpleBase — Apache License 2.0
 StandardSocketsHttpHandler — MIT
 
-.NET (runtime, installed separately) — MIT, https://github.com/dotnet/runtime
+System.Text.Json, System.Memory, System.Buffers, System.Collections.Immutable and the other
+System.* / Microsoft.Bcl.* / Microsoft.Extensions.* libraries next to the agent — MIT
+  Copyright (c) .NET Foundation and Contributors, https://github.com/dotnet/runtime
+
+.NET Framework 4.8 — part of Windows, not shipped with the agent.
