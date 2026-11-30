@@ -18,7 +18,7 @@ title = "Сканування"
 extends = ["grunt"]
 depends_on = []
 # The framework versions this app runs on (an app loads only on them).
-required_grunt = ">=0.26.1.dev0"
+required_grunt = ">=0.27.1"
 
 # Installed into apps/grunt/.venv by `grunt app deps`: uv must not create
 # a .venv or uv.lock here (`uv run` in this folder would).
