@@ -56,6 +56,23 @@ public sealed class SaneScanTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Diagnose_reports_each_driver()
+    {
+        var reports = await _agent.Server.Scanner.Diagnose(CancellationToken.None, TimeSpan.FromSeconds(10));
+        var sane = Assert.Single(reports);
+        Assert.Equal("sane", sane.Driver);
+        Assert.Null(sane.Error);
+        Assert.Contains(sane.Devices, d => d.Id == "test:0");
+    }
+
+    [Fact]
+    public async Task Longer_search_still_lists_devices()
+    {
+        var devices = await (await Send(HttpMethod.Get, "/devices?timeout=10")).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("test:0", devices.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
+    }
+
+    [Fact]
     public async Task Reports_caps()
     {
         var response = await Send(HttpMethod.Get, "/devices/caps?driver=sane&id=test:0");

@@ -233,6 +233,15 @@ public sealed class HttpApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Devices_take_an_optional_search_timeout()
+    {
+        var token = await _agent.Pair();
+        Assert.Equal(HttpStatusCode.BadRequest, (await _agent.Send(HttpMethod.Get, "/devices?timeout=soon", token: token)).StatusCode);
+        // Out-of-range values are clamped, not refused.
+        Assert.Equal(HttpStatusCode.OK, (await _agent.Send(HttpMethod.Get, "/devices?timeout=0", token: token)).StatusCode);
+    }
+
+    [Fact]
     public async Task Bad_json_bodies_are_400()
     {
         var start = await _agent.Send(HttpMethod.Post, "/pair");

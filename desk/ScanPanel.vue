@@ -132,11 +132,14 @@ function fail(e: unknown) {
     e instanceof AgentError ? e.message : 'Агент не відповідає — перевірте, що «Ґрунт Сканер» запущено.'
 }
 
-async function loadDevices() {
+/** Перший пошук — швидкий; «Шукати ще раз» чекає довше: мережеві МФУ (eSCL) відповідають повільно. */
+const THOROUGH_SEARCH_SEC = 15
+
+async function loadDevices(thorough = false) {
   loadingDevices.value = true
   error.value = ''
   try {
-    const list = await props.agent.devices()
+    const list = await props.agent.devices(thorough ? THOROUGH_SEARCH_SEC : undefined)
     devices.value = list
     const keep = list.find((d) => keyOf(d) === (deviceKey.value || remembered.device))
     deviceKey.value = keep ? keyOf(keep) : list[0] ? keyOf(list[0]) : ''
@@ -255,7 +258,7 @@ async function add() {
   }
 }
 
-onMounted(loadDevices)
+onMounted(() => loadDevices())
 
 onBeforeUnmount(() => {
   disposed = true
@@ -273,7 +276,7 @@ onBeforeUnmount(() => {
       </template>
       <template v-else>
         <p class="text-sm text-destructive">{{ error }}</p>
-        <Button variant="outline" @click="loadDevices"><RefreshCw /> Спробувати ще раз</Button>
+        <Button variant="outline" @click="loadDevices()"><RefreshCw /> Спробувати ще раз</Button>
       </template>
     </div>
 
@@ -282,12 +285,21 @@ onBeforeUnmount(() => {
         <EmptyMedia variant="icon"><ScanLine /></EmptyMedia>
         <EmptyTitle>Сканерів не знайдено</EmptyTitle>
         <EmptyDescription>
-          Перевірте, що сканер увімкнено й під’єднано до комп’ютера (або до тієї ж мережі), і
-          що для нього встановлено драйвер.
+          <span class="block">
+            <b>USB-сканер</b> — увімкніть його й установіть драйвер від виробника (WIA або TWAIN).
+          </span>
+          <span class="mt-2 block">
+            <b>Мережевий МФУ</b> — має бути в тій самій мережі й підтримувати eSCL (AirScan);
+            інакше під’єднайте його по USB.
+          </span>
+          <span class="mt-2 block">
+            Повторний пошук чекає мережеві сканери довше. Що бачить кожен драйвер — у меню
+            значка «Ґрунт Сканер» біля годинника: «Перевірити сканери…».
+          </span>
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button variant="outline" :disabled="loadingDevices" @click="loadDevices">
+        <Button variant="outline" :disabled="loadingDevices" @click="loadDevices(true)">
           <Spinner v-if="loadingDevices" /><RefreshCw v-else /> Шукати ще раз
         </Button>
       </EmptyContent>
@@ -310,7 +322,7 @@ onBeforeUnmount(() => {
                 </SelectContent>
               </Select>
               <Button variant="ghost" size="icon" aria-label="Шукати сканери ще раз" :disabled="scanning || loadingDevices"
-                @click="loadDevices">
+                @click="loadDevices(true)">
                 <Spinner v-if="loadingDevices" /><RefreshCw v-else />
               </Button>
             </div>

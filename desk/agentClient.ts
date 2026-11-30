@@ -173,8 +173,9 @@ export class Agent {
   }
 
   /** Сканери на цьому комп’ютері (пошук мережевих триває до ~6 с). */
-  devices(): Promise<AgentDevice[]> {
-    return this.request<AgentDevice[]>('/devices')
+  /** `timeoutSec` — як довго кожен драйвер шукає (мережеві eSCL-сканери відповідають повільно); без нього — 6 с агента. */
+  devices(timeoutSec?: number): Promise<AgentDevice[]> {
+    return this.request<AgentDevice[]>(timeoutSec ? `/devices?timeout=${timeoutSec}` : '/devices')
   }
 
   caps(device: AgentDevice): Promise<DeviceCaps> {

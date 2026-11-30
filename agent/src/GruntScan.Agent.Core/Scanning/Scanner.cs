@@ -10,6 +10,9 @@ namespace GruntScan.Agent.Scanning;
 
 public sealed record DeviceInfo(string Driver, string Id, string Name);
 
+/// <summary>What one driver found, or why it could not search (the tray's "Перевірити сканери…").</summary>
+public sealed record DriverReport(string Driver, IReadOnlyList<DeviceInfo> Devices, string? Error);
+
 public sealed record DeviceCaps(IReadOnlyList<string> Sources, IReadOnlyList<int> Dpi, IReadOnlyList<string> Colors);
 
 /// <summary>What the site asks for. Values are the API's words, see <see cref="ScanWords"/>.</summary>
@@ -114,17 +117,23 @@ public sealed class Scanner : IDisposable
 
     public bool Supports(Driver driver) => Drivers.Contains(driver);
 
-    public async Task<IReadOnlyList<DeviceInfo>> GetDevices(CancellationToken cancel)
-    {
-        var lists = await Task.WhenAll(Drivers.Select(d => Search(d, cancel)));
-        return lists.SelectMany(l => l).ToList();
-    }
+    public const int MaxSearchSeconds = 30;
 
-    private async Task<List<DeviceInfo>> Search(Driver driver, CancellationToken cancel)
+    /// <param name="timeout">How long each driver may search; <c>null</c> — <see cref="ScannerOptions.DeviceSearchTimeout"/>.
+    /// Network (ESCL) devices may need longer than the default.</param>
+    public async Task<IReadOnlyList<DeviceInfo>> GetDevices(CancellationToken cancel, TimeSpan? timeout = null) =>
+        (await Diagnose(cancel, timeout).ConfigureAwait(false)).SelectMany(r => r.Devices).ToList();
+
+    /// <summary>Every driver's result, errors included (one broken driver does not hide the others).</summary>
+    public async Task<IReadOnlyList<DriverReport>> Diagnose(CancellationToken cancel, TimeSpan? timeout = null) =>
+        await Task.WhenAll(Drivers.Select(d => Search(d, timeout ?? _options.DeviceSearchTimeout, cancel))).ConfigureAwait(false);
+
+    private async Task<DriverReport> Search(Driver driver, TimeSpan searchTime, CancellationToken cancel)
     {
         var found = new List<DeviceInfo>();
+        string? error = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(_options.DeviceSearchTimeout);
+        timeout.CancelAfter(searchTime);
         try
         {
             await foreach (var device in _controller.GetDevices(driver, timeout.Token))
@@ -141,8 +150,9 @@ public sealed class Scanner : IDisposable
         {
             // One broken driver (no TWAIN DSM, no libsane) must not hide the others.
             _options.Logger.LogWarning(e, "Device search failed for {Driver}", driver);
+            error = e.Message;
         }
-        return found;
+        return new DriverReport(ScanWords.DriverName(driver), found, error);
     }
 
     public async Task<DeviceCaps> GetCaps(Driver driver, string deviceId, CancellationToken cancel)

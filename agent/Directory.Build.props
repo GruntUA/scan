@@ -6,7 +6,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <!-- WinForms project restores on Linux too. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Product>Ґрунт Сканер</Product>
     <Company>Ґрунт</Company>
     <!-- NAPS2.Sdk is LGPL: its DLLs must stay replaceable, never publish single-file. -->

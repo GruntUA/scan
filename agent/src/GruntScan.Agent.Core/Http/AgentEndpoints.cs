@@ -82,8 +82,14 @@ public static class AgentEndpoints
             return AgentResponse.Empty(StatusCodes.Status204NoContent);
         });
 
-        app.Map("GET", "/devices", async (_, _, cancel) =>
-            Json(await scanner.GetDevices(cancel), AgentJson.Default.IReadOnlyListDeviceInfo));
+        // ?timeout=N (seconds, 1–30): a longer search for network scanners ("Шукати ще раз").
+        app.Map("GET", "/devices", async (req, _, cancel) =>
+        {
+            if (!TryInt(req, "timeout", out var seconds))
+                return Text(StatusCodes.Status400BadRequest, "timeout — ціле число секунд");
+            var timeout = seconds is { } t ? TimeSpan.FromSeconds(Math.Max(1, Math.Min(Scanner.MaxSearchSeconds, t))) : (TimeSpan?)null;
+            return Json(await scanner.GetDevices(cancel, timeout), AgentJson.Default.IReadOnlyListDeviceInfo);
+        });
 
         app.Map("GET", "/devices/caps", async (req, _, cancel) =>
         {

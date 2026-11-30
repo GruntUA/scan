@@ -19,6 +19,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _icon;
     private readonly Dictionary<string, PairingForm> _pairingForms = [];
     private PairedSitesForm? _sitesForm;
+    private ScannersForm? _scannersForm;
     private bool _exiting;
 
     private TrayApp(Func<Func<IntPtr>, AgentServer> createServer)
@@ -100,6 +101,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripMenuItem($"Порт {_server.Port}") { Enabled = false });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Підключені сайти…", null, (_, _) => ShowSites());
+        menu.Items.Add("Перевірити сканери…", null, (_, _) => ShowScanners());
         var autostart = new ToolStripMenuItem("Запускати разом з Windows") { CheckOnClick = true };
         menu.Opening += (_, _) =>
         {
@@ -149,6 +151,17 @@ internal sealed class TrayApp : ApplicationContext
         }
         _sitesForm = new PairedSitesForm(_server);
         _sitesForm.Show();
+    }
+
+    private void ShowScanners()
+    {
+        if (_scannersForm is { IsDisposed: false })
+        {
+            _scannersForm.Activate();
+            return;
+        }
+        _scannersForm = new ScannersForm(_server);
+        _scannersForm.Show();
     }
 
     private void Exit()
