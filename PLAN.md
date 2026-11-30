@@ -175,8 +175,7 @@ PNA-preflight заголовки не покладаємося.
   кнопки) / «заборонено» (інструкція) → «агент не знайдено» (інсталятор) → «оновіть агент»
   → спарювання (6 цифр, InputOTP) → «підключено» (заглушка до етапу 3, «Від’єднати»).
 - [x] pytest 3 (`tests/test_settings.py`); ruff, pyright, vue-tsc чисто; Vite на dev2 компілює.
-- [ ] vitest станів діалогу — **заблоковано ядром**: spec-файли застосунків ніде не
-  запускаються (IDEAS 9.6, 💡) — чекає рішення власника.
+- [x] vitest станів діалогу — `desk/ScannerDialog.spec.ts`, `desk/agentClient.spec.ts` (PR #1, 30.11).
 
 **Контракт з агентом, який діалог уже передбачає** (агент має відповідати саме так):
 - `GET /status` (з `Authorization`, якщо токен є) → `{version, paired}`; `paired` — токен дійсний
@@ -274,13 +273,13 @@ PNA-preflight заголовки не покладаємося.
   apps/grunt/frontend/src/core/fileSources.ts`; перезапуск `grunt serve` теж допомагає.
 
 ### 4. Випуск
-- [ ] Ядро з `file_sources` випущено → `required_grunt` = справжня версія (випуск ядра відкладено).
+- [x] Ядро з `file_sources` випущено (v0.27.0/v0.27.1) → `required_grunt = ">=0.27.1"` (30.11).
 - [x] GitHub-репо rareMaxim/scan (власник, 29.11; поки приватне).
 - [x] Підготовка (29.11, не закомічено): `.github/workflows/release.yml` (спільний workflow ядра, як у
   mlt_portal); README застосунку (як працює, налаштування, агент, браузер, два види випусків);
   **hatch-vcs рахує лише теги `v*`** (`raw-options.scm.git.describe_command --match v[0-9]*`) — інакше тег
   агента `agent-v0.1.0` робив пакет scan версією `0.1.1.dev0`. ruff, pytest 3, pyright чисто.
-- [ ] `grunt release --app scan` (v0.1.0) — після випуску ядра.
+- [ ] `grunt release --app scan` (v0.1.0) — ядро випущено, можна випускати.
 
 ### Пізніше
 - OCR (Tesseract, `ukr`) — PDF з текстовим шаром.
