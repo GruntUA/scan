@@ -45,18 +45,36 @@ public sealed class HttpServerTests : IAsyncLifetime
                 break;
             text.Append(Encoding.UTF8.GetString(buffer, 0, read));
             var all = text.ToString();
+            // Keep-alive: stop once the expected responses are complete; "close" — read to the end.
             if (CountResponses(all) >= expectedResponses && !all.Contains("Connection: close"))
                 break;
         }
         return text.ToString();
     }
 
+    /// <summary>Complete responses in <paramref name="text"/>: head plus Content-Length bytes of body.</summary>
     private static int CountResponses(string text)
     {
         var count = 0;
-        for (var i = text.IndexOf("HTTP/1.1 ", StringComparison.Ordinal); i >= 0; i = text.IndexOf("HTTP/1.1 ", i + 1, StringComparison.Ordinal))
+        var at = 0;
+        while (true)
+        {
+            var headEnd = text.IndexOf("\r\n\r\n", at, StringComparison.Ordinal);
+            if (headEnd < 0)
+                return count;
+            var head = text.Substring(at, headEnd - at);
+            var length = 0;
+            foreach (var line in head.Split(["\r\n"], StringSplitOptions.None))
+            {
+                if (line.StartsWith("Content-Length: ", StringComparison.OrdinalIgnoreCase))
+                    length = int.Parse(line.Substring("Content-Length: ".Length), System.Globalization.CultureInfo.InvariantCulture);
+            }
+            var end = headEnd + 4 + length; // ASCII bodies in these tests: chars = bytes
+            if (end > text.Length)
+                return count;
             count++;
-        return count;
+            at = end;
+        }
     }
 
     [Fact]

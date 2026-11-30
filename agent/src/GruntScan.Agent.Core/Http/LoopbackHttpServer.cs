@@ -133,6 +133,7 @@ public sealed class LoopbackHttpServer
                     if (read.Error is { } error)
                     {
                         await Write(stream, AgentResponse.Text(error.Status, error.Message), keepAlive: false).ConfigureAwait(false);
+                        await LingeringClose(client, stream).ConfigureAwait(false);
                         return;
                     }
                     var request = read.Request!;
@@ -159,6 +160,29 @@ public sealed class LoopbackHttpServer
         }
     }
 
+    /// <summary>
+    /// After an error answer the client may still be sending (a huge header, a refused body). Closing
+    /// with unread bytes makes the OS send a reset, and the client loses the answer — so end our side,
+    /// read and drop what is left (bounded), then close (RFC 9112 §9.6).
+    /// </summary>
+    private static async Task LingeringClose(TcpClient client, Stream stream)
+    {
+        client.Client.Shutdown(SocketShutdown.Send);
+        var buffer = new byte[8192];
+        var total = 0;
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        using (limit.Token.Register(client.Close))
+        {
+            while (total < MaxHeaderBytes + MaxBodyBytes)
+            {
+                var read = await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
+                if (read == 0)
+                    return;
+                total += read;
+            }
+        }
+    }
+
     private static async Task Write(Stream stream, AgentResponse response, bool keepAlive)
     {
         var head = new StringBuilder();
@@ -176,10 +200,21 @@ public sealed class LoopbackHttpServer
             head.Append("Content-Length: ").Append(body.Length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         head.Append(keepAlive ? "Connection: keep-alive\r\n" : "Connection: close\r\n");
         head.Append("\r\n");
-        var bytes = Latin1.GetBytes(head.ToString());
-        await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
-        if (body.Length > 0)
+        var headBytes = Latin1.GetBytes(head.ToString());
+        if (body.Length <= 64 * 1024)
+        {
+            // One write: with NoDelay, head and a small body would otherwise go out as separate packets.
+            var bytes = new byte[headBytes.Length + body.Length];
+            Buffer.BlockCopy(headBytes, 0, bytes, 0, headBytes.Length);
+            Buffer.BlockCopy(body, 0, bytes, headBytes.Length, body.Length);
+            await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+        }
+        else
+        {
+            // A PDF of many pages: not worth copying once more.
+            await stream.WriteAsync(headBytes, 0, headBytes.Length).ConfigureAwait(false);
             await stream.WriteAsync(body, 0, body.Length).ConfigureAwait(false);
+        }
         await stream.FlushAsync().ConfigureAwait(false);
     }
 
