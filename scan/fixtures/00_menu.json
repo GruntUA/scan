@@ -1,0 +1,18 @@
+{
+  "doctype": "AppMenu",
+  "records": [
+    {
+      "extends": "grunt",
+      "items": [
+        {
+          "section": "Налаштування",
+          "type": "DocType",
+          "label": "Сканування",
+          "icon": "scan-line",
+          "link_to": "ScanSettings",
+          "show_count": false
+        }
+      ]
+    }
+  ]
+}

@@ -13,6 +13,9 @@ dependencies = []
 
 [tool.grunt]
 title = "Сканування"
+# No menu of its own: the settings are an item in Ґрунт → «Налаштування»; the scanner itself
+# is a file source in every document's «Файли» and file fields.
+extends = ["grunt"]
 depends_on = []
 # The framework versions this app runs on (an app loads only on them).
 required_grunt = ">=0.26.1.dev0"
