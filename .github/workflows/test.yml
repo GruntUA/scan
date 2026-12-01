@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   test:
-    uses: GruntUA/Grunt/.github/workflows/app-test.yml@ci/app-test
+    uses: GruntUA/Grunt/.github/workflows/app-test.yml@develop
