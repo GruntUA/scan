@@ -1,0 +1,15 @@
+# ruff, pytest and the frontend specs (desk/, file_sources/) on the released
+# framework - the steps live in the framework's workflow.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: GruntUA/Grunt/.github/workflows/app-test.yml@ci/app-test
