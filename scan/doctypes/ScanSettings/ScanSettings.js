@@ -16,7 +16,7 @@
 //   frm.save()                           — save the document
 //
 // Framework helpers:
-//   grunt.call({ method, args })         — call a server script (POST /api/v1/method/...)
+//   grunt.call(name, args)               — call a whitelisted method or API script (its own verb)
 //   grunt.msgprint(msg)                  — show info dialog
 //   grunt.msgprint({ message, title })   — show dialog with title
 //   grunt.show_alert(msg, type)          — show toast (type: success/error/info/warning)

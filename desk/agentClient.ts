@@ -5,7 +5,7 @@
  * localStorage цього сайту і йде в `Authorization` (не-simple запит → preflight,
  * чужий origin агент відсікає ще на ньому).
  */
-import client from '@/core/api/client'
+import { call } from '@/core/api/call'
 
 export interface ClientSettings {
   agent_port: number
@@ -67,8 +67,7 @@ const TOKEN_KEY = 'scan.agentToken'
 const STATUS_TIMEOUT_MS = 2000
 
 export async function clientSettings(): Promise<ClientSettings> {
-  const { data } = await client.post('/api/v1/method/scan.api.client_settings', {})
-  return data.data as ClientSettings
+  return (await call('scan.api.client_settings')) as ClientSettings
 }
 
 export async function loopbackPermission(): Promise<LoopbackPermission> {

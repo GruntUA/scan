@@ -6,8 +6,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ScannerDialog from './ScannerDialog.vue'
 
-const post = vi.hoisted(() => vi.fn())
-vi.mock('@/core/api/client', () => ({ default: { post } }))
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@/core/api/client', () => ({ default: { request } }))
 
 const SETTINGS = {
   agent_port: 47115,
@@ -27,7 +27,7 @@ function json(reply: Exclude<Reply, Error>) {
 }
 
 beforeEach(() => {
-  post.mockResolvedValue({ data: { data: SETTINGS } })
+  request.mockResolvedValue({ data: { data: SETTINGS } })
   routes = {}
   permission = 'granted'
   vi.stubGlobal(
@@ -72,7 +72,7 @@ function button(wrapper: Awaited<ReturnType<typeof open>>, text: string) {
 
 describe('ScannerDialog', () => {
   it('shows why the settings did not load', async () => {
-    post.mockRejectedValue(new Error('403 Forbidden'))
+    request.mockRejectedValue(new Error('403 Forbidden'))
     const wrapper = await open()
     expect(wrapper.text()).toContain('Не вдалося завантажити налаштування сканування')
     expect(wrapper.text()).toContain('403 Forbidden')
