@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/GruntUA/Grunt/master/public/favicon.svg" alt="Ґрунт" width="64">
+
 # Сканування
 
 Сканування документів зі сканера прямо в поля-вкладення, «Файли» документа і «Мої файли».
