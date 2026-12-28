@@ -13,6 +13,7 @@ dependencies = []
 
 [tool.grunt]
 title = "Сканування"
+icon = "scan-line"
 # No menu of its own: the settings are an item in Ґрунт → «Налаштування»; the scanner itself
 # is a file source in every document's «Файли» and file fields.
 extends = ["grunt"]
